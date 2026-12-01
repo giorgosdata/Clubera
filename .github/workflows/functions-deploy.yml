@@ -1,0 +1,50 @@
+# Ανεβάζει Cloud Functions στο Firebase (project clubera-app).
+# Τρέχει ΜΟΝΟ χειροκίνητα: GitHub → Actions → «Cloud Functions deploy» →
+# Run workflow. Από προεπιλογή ανεβάζει μόνο τη συνάρτηση πόντων
+# παιχνιδιών (submitGamePlay), ώστε να μην αγγίζονται οι υπόλοιπες.
+name: Cloud Functions deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      only:
+        description: "Τι θα ανέβει (π.χ. functions:submitGamePlay)"
+        required: true
+        default: "functions:submitGamePlay"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: functions-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: Install & test functions
+        working-directory: functions
+        run: |
+          npm ci
+          npm test
+
+      - name: Deploy
+        env:
+          SA: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          ONLY: ${{ inputs.only }}
+        run: |
+          case "$ONLY" in
+            functions:*) ;;
+            *) echo "::error::Επιτρέπεται μόνο functions:<όνομα>"; exit 1 ;;
+          esac
+          printf '%s' "$SA" > "$RUNNER_TEMP/sa.json"
+          export GOOGLE_APPLICATION_CREDENTIALS="$RUNNER_TEMP/sa.json"
+          npx --yes firebase-tools@14 deploy --only "$ONLY" --project clubera-app --non-interactive --force
