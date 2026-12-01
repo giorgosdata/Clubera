@@ -2,9 +2,13 @@ class PrizeModel {
   final String id;
   final String title;
   final String emoji;
-  final String type; // 'points' | 'physical' | 'digital' | 'nothing'
+  // 'points' | 'physical' | 'digital'. Το 'nothing' («Δοκίμασε ξανά») είναι
+  // κατάλοιπο του τροχού: δεν δημιουργείται πια και αγνοείται στο παιχνίδι.
+  final String type;
   final int pointsValue;
   final String description;
+  // Κατάλοιπο κλήρωσης με βάρη. Δεν χρησιμοποιείται: στο Clubera δεν υπάρχει
+  // τύχη, το δώρο είναι το ίδιο για όλους.
   final int weight;
   final String? photoUrl;       // physical: image of the prize
   final String? digitalContent; // digital: the actual code/link/voucher text
