@@ -1347,3 +1347,114 @@ exports.walletTransaction = onCall(async (request) => {
 
   return { success: true };
 });
+
+// ─── GAME POINTS (server-side) ──────────────────────────────────────────────
+// Η εφαρμογή στέλνει τι έπαιξε ο φίλαθλος· ο server ελέγχει το παιχνίδι και
+// το ημερήσιο όριο, υπολογίζει τους πόντους, και τα γράφει όλα μαζί:
+// game_plays, users.points, points_ledger (αιτία κάθε πόντου) και, στο
+// παζλ, user_prizes. Λογική πόντων: functions/game_points.js.
+const gamePoints = require("./game_points");
+
+exports.submitGamePlay = onCall(async (request) => {
+  const uid = request.auth?.uid;
+  if (!uid) throw new HttpsError("unauthenticated", "Συνδέσου για να παίξεις.");
+
+  const gameId = String(request.data?.gameId || "");
+  if (!gameId) throw new HttpsError("invalid-argument", "Λείπει το παιχνίδι.");
+
+  const gameRef = db.collection("games").doc(gameId);
+  const gameSnap = await gameRef.get();
+  const game = gameSnap.exists ? gameSnap.data() : null;
+  const now = new Date();
+  const unavailable = gamePoints.gameUnavailableReason(game, now);
+  if (unavailable) throw new HttpsError("failed-precondition", unavailable);
+
+  let questions = null;
+  if (game.type === "trivia") {
+    const qSnap = await gameRef.collection("questions").get();
+    questions = {};
+    for (const d of qSnap.docs) questions[d.id] = d.data();
+  }
+
+  let result;
+  try {
+    result = gamePoints.scorePlay(game, request.data, questions);
+  } catch (e) {
+    throw new HttpsError("invalid-argument", e.message);
+  }
+
+  const dailyLimit = Math.max(1, Number(game.dailyLimit) || 1);
+  const day = gamePoints.utcDayKey(now);
+  const counterRef = db.collection("game_daily").doc(`${uid}_${gameId}_${day}`);
+  const userRef = db.collection("users").doc(uid);
+  const playRef = db.collection("game_plays").doc();
+  const ledgerRef = db.collection("points_ledger").doc();
+  const ts = admin.firestore.FieldValue.serverTimestamp();
+
+  await db.runTransaction(async (tx) => {
+    const [counterSnap, userSnap] = await Promise.all([tx.get(counterRef), tx.get(userRef)]);
+    if (!userSnap.exists) throw new HttpsError("not-found", "Ο χρήστης δεν βρέθηκε.");
+    const count = counterSnap.exists ? Number(counterSnap.data().count) || 0 : 0;
+    if (count >= dailyLimit) {
+      throw new HttpsError(
+        "resource-exhausted",
+        `Έφτασες το ημερήσιο όριο (${dailyLimit}/μέρα). Δοκίμασε αύριο!`
+      );
+    }
+    const user = userSnap.data();
+
+    tx.set(counterRef, { userId: uid, gameId, day, count: count + 1, updatedAt: ts }, { merge: true });
+    tx.set(playRef, {
+      userId: uid,
+      userName: user.name || "",
+      gameId,
+      gameTitle: game.title || "",
+      gameType: game.type,
+      pointsWon: result.points,
+      ...result.details,
+      source: "server",
+      playedAt: ts,
+    });
+    if (result.points > 0) {
+      tx.update(userRef, { points: admin.firestore.FieldValue.increment(result.points) });
+      tx.set(ledgerRef, {
+        userId: uid,
+        delta: result.points,
+        reason: `game_${game.type}`,
+        gameId,
+        playId: playRef.id,
+        clubId: user.clubId || null,
+        createdAt: ts,
+      });
+    }
+    const prize = result.prize;
+    if (prize) {
+      const isPoints = (prize.type || "points") === "points";
+      const prizeDoc = {
+        userId: uid,
+        gameId,
+        gameTitle: game.title || "",
+        gameType: game.type,
+        prizeTitle: prize.title || "",
+        prizeEmoji: prize.emoji || "🎁",
+        prizeType: prize.type || "points",
+        pointsValue: Number(prize.pointsValue) || 0,
+        description: prize.description || "",
+        wonAt: ts,
+        status: isPoints ? "redeemed" : "pending",
+      };
+      for (const k of ["photoUrl", "digitalContent", "redeemByDate"]) {
+        if (prize[k] != null) prizeDoc[k] = prize[k];
+      }
+      tx.set(db.collection("user_prizes").doc(), prizeDoc);
+    }
+  });
+
+  return {
+    pointsWon: result.points,
+    ...result.details,
+    prize: result.prize
+      ? { title: result.prize.title || "", emoji: result.prize.emoji || "🎁", type: result.prize.type || "points" }
+      : null,
+  };
+});
