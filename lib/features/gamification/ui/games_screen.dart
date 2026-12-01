@@ -495,6 +495,7 @@ class _TriviaPlayScreenState extends State<TriviaPlayScreen> {
             child: ElevatedButton(
               style: ElevatedButton.styleFrom(
                 backgroundColor: AppTheme.accent,
+                foregroundColor: AppTheme.surface,
                 padding: const EdgeInsets.symmetric(vertical: 14),
               ),
               onPressed: _next,
@@ -527,7 +528,12 @@ class _TriviaPlayScreenState extends State<TriviaPlayScreen> {
           ),
           const SizedBox(height: 32),
           ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: AppTheme.accent),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppTheme.accent,
+              foregroundColor: AppTheme.surface,
+              padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 14),
+              textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+            ),
             onPressed: () => Navigator.pop(context),
             child: const Text('Συνέχεια'),
           ),
