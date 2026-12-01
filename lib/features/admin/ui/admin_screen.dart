@@ -1714,7 +1714,7 @@ class _AdminGamesTab extends StatelessWidget {
                       selected: selected,
                       selectedColor: AppTheme.accent,
                       labelStyle: TextStyle(
-                        color: selected ? Colors.white : AppTheme.textSecondary,
+                        color: selected ? AppTheme.surface : AppTheme.textSecondary,
                         fontWeight: selected ? FontWeight.bold : FontWeight.normal,
                       ),
                       onSelected: (_) => setS(() => type = e['v']!),
@@ -1938,7 +1938,7 @@ class _AdminGamesTab extends StatelessWidget {
                       selected: selected,
                       selectedColor: AppTheme.accent,
                       labelStyle: TextStyle(
-                        color: selected ? Colors.white : AppTheme.textSecondary,
+                        color: selected ? AppTheme.surface : AppTheme.textSecondary,
                         fontWeight: selected ? FontWeight.bold : FontWeight.normal,
                       ),
                       onSelected: (_) => setS(() => prizeType = e['v']!),
@@ -2221,7 +2221,7 @@ class _GameAdminRow extends StatelessWidget {
                       selected: selected,
                       selectedColor: AppTheme.accent,
                       labelStyle: TextStyle(
-                        color: selected ? Colors.white : AppTheme.textSecondary,
+                        color: selected ? AppTheme.surface : AppTheme.textSecondary,
                         fontWeight: selected ? FontWeight.bold : FontWeight.normal,
                       ),
                       onSelected: (_) => setS(() => type = e['v']!),
