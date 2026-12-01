@@ -4606,7 +4606,7 @@ class _ClubGamesTab extends StatelessWidget {
                       selected: selected,
                       selectedColor: AppTheme.accent,
                       labelStyle: TextStyle(
-                        color: selected ? Colors.white : AppTheme.textSecondary,
+                        color: selected ? AppTheme.surface : AppTheme.textSecondary,
                         fontWeight: selected ? FontWeight.bold : FontWeight.normal,
                       ),
                       onSelected: (_) => setS(() => type = e['v']!),
@@ -4830,7 +4830,7 @@ class _ClubGamesTab extends StatelessWidget {
                       selected: selected,
                       selectedColor: AppTheme.accent,
                       labelStyle: TextStyle(
-                        color: selected ? Colors.white : AppTheme.textSecondary,
+                        color: selected ? AppTheme.surface : AppTheme.textSecondary,
                         fontWeight: selected ? FontWeight.bold : FontWeight.normal,
                       ),
                       onSelected: (_) => setS(() => type = e['v']!),
@@ -5098,7 +5098,7 @@ class _ClubGamesTab extends StatelessWidget {
                       selected: selected,
                       selectedColor: AppTheme.accent,
                       labelStyle: TextStyle(
-                        color: selected ? Colors.white : AppTheme.textSecondary,
+                        color: selected ? AppTheme.surface : AppTheme.textSecondary,
                         fontWeight: selected ? FontWeight.bold : FontWeight.normal,
                       ),
                       onSelected: (_) => setS(() => prizeType = e['v']!),

@@ -211,10 +211,14 @@ class _GameCard extends StatelessWidget {
               )
             else
               ElevatedButton(
-                style:
-                    ElevatedButton.styleFrom(backgroundColor: AppTheme.accent),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppTheme.accent,
+                  foregroundColor: AppTheme.surface,
+                  textStyle: const TextStyle(
+                      fontSize: 15, fontWeight: FontWeight.bold),
+                ),
                 onPressed: () => _openGame(context, game),
-                child: const Text('Play'),
+                child: const Text('Παίξε'),
               ),
           ],
         ),
