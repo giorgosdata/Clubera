@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 import '../../../core/providers/app_provider.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../models/game_model.dart';
+import '../data/game_submit.dart';
 
 /// Πέναλτι: ο παίκτης σουτάρει 5 φορές σε μία από τις 3 ζώνες του τέρματος.
 /// Ο τερματοφύλακας βουτάει τυχαία σε μία ζώνη. Τα γκολ είναι η βαθμολογία.
@@ -67,12 +68,6 @@ class _PenaltyPlayScreenState extends State<PenaltyPlayScreen>
   int? _keeperZone;
   String? _result;
   int _pointsWon = 0;
-
-  /// Πόντοι ανά γκολ: το μέγιστο του παιχνιδιού ÷ 5 σουτ, ώστε 5 γκολ να δίνουν το μέγιστο.
-  int get _pointsPerGoal {
-    final perGoal = widget.game.maxPoints ~/ _totalKicks;
-    return perGoal < 1 ? 1 : perGoal;
-  }
 
   @override
   void initState() {
@@ -170,38 +165,27 @@ class _PenaltyPlayScreenState extends State<PenaltyPlayScreen>
   Future<void> _finish() async {
     final provider = context.read<AppProvider>();
     final user = provider.user;
-    final won = _goals * _pointsPerGoal;
-
     setState(() {
       _finished = true;
       _canPlay = false;
       _busy = false;
-      _pointsWon = won;
+      _pointsWon = 0;
     });
     if (user == null) return;
 
     try {
-      final batch = FirebaseFirestore.instance.batch();
-      batch.update(
-        FirebaseFirestore.instance.collection('users').doc(user.uid),
-        {'points': FieldValue.increment(won)},
-      );
-      batch.set(FirebaseFirestore.instance.collection('game_plays').doc(), {
-        'userId': user.uid,
-        'userName': user.name,
-        'gameId': widget.game.id,
-        'gameTitle': widget.game.title,
-        'gameType': 'penalty',
-        'goals': _goals,
-        'pointsWon': won,
-        'playedAt': FieldValue.serverTimestamp(),
-      });
-      await batch.commit();
-      provider.updateUser(user.copyWith(points: user.points + won));
+      // Ο server καταγράφει τη συμμετοχή. Το πέναλτι είναι προπόνηση και
+      // δεν δίνει πόντους μέχρι να γίνει παιχνίδι δεξιότητας.
+      final res = await submitGamePlay(widget.game.id, {'goals': _goals});
+      if (!mounted) return;
+      setState(() => _pointsWon = res.pointsWon);
+      if (res.pointsWon > 0) {
+        provider.updateUser(user.copyWith(points: user.points + res.pointsWon));
+      }
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Σφάλμα αποθήκευσης: $e'), backgroundColor: AppTheme.red),
+        SnackBar(content: Text(gameSubmitError(e)), backgroundColor: AppTheme.red),
       );
     }
   }
@@ -239,7 +223,7 @@ class _PenaltyPlayScreenState extends State<PenaltyPlayScreen>
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    'Κάθε γκολ = $_pointsPerGoal pts',
+                    'Προπόνηση · χωρίς πόντους (έρχεται νέα έκδοση)',
                     style: const TextStyle(color: AppTheme.textSecondary, fontSize: 12),
                   ),
                   const SizedBox(height: 8),
@@ -261,7 +245,9 @@ class _PenaltyPlayScreenState extends State<PenaltyPlayScreen>
                     Column(
                       children: [
                         Text(
-                          'Κέρδισες $_pointsWon πόντους!',
+                          _pointsWon > 0
+                              ? 'Κέρδισες $_pointsWon πόντους!'
+                              : 'Έβαλες $_goals γκολ! Καλή προπόνηση.',
                           style: const TextStyle(
                             color: AppTheme.accent,
                             fontSize: 18,

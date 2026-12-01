@@ -8,6 +8,7 @@ import '../../../core/providers/app_provider.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../models/game_model.dart';
 import '../../../models/prize_model.dart';
+import '../data/game_submit.dart';
 
 // Placeholder tile colors used when no image URL is provided.
 const List<Color> _kPlaceholderColors = [
@@ -203,59 +204,22 @@ class _PuzzlePlayScreenState extends State<PuzzlePlayScreen> {
       }
     }
 
-    final db = FirebaseFirestore.instance;
-    final batch = db.batch();
-
-    // Write game_play record.
-    final playRef = db.collection('game_plays').doc();
-    batch.set(playRef, {
-      'userId': user.uid,
-      'gameId': widget.game.id,
-      'gameTitle': widget.game.title,
-      'pointsWon': (prize != null && prize.isPoints) ? prize.pointsValue : 0,
-      'moves': _moves,
-      'seconds': _watch.elapsed.inSeconds,
-      'playedAt': FieldValue.serverTimestamp(),
-    });
-
-    // Write user_prize record and update points if applicable.
-    if (prize != null) {
-      final prizeRef = db.collection('user_prizes').doc();
-      batch.set(prizeRef, {
-        'userId': user.uid,
-        'gameId': widget.game.id,
-        'gameTitle': widget.game.title,
-        'gameType': 'puzzle',
-        'prizeTitle': prize.title,
-        'prizeEmoji': prize.emoji,
-        'prizeType': prize.type,
-        'pointsValue': prize.pointsValue,
-        'description': prize.description,
-        'wonAt': FieldValue.serverTimestamp(),
-        'status': prize.isPoints ? 'redeemed' : 'pending',
-        if (prize.photoUrl != null) 'photoUrl': prize.photoUrl,
-        if (prize.digitalContent != null) 'digitalContent': prize.digitalContent,
-        if (prize.redeemByDate != null) 'redeemByDate': prize.redeemByDate,
-      });
-
-      if (prize.isPoints && prize.pointsValue > 0) {
-        final userRef = db.collection('users').doc(user.uid);
-        batch.update(userRef, {
-          'points': FieldValue.increment(prize.pointsValue),
-        });
-      }
-    }
-
+    // Ο server ελέγχει τη λύση, γράφει τη συμμετοχή, το δώρο και τους πόντους.
+    final int pointsWon;
     try {
-      await batch.commit();
+      final res = await submitGamePlay(widget.game.id, {
+        'moves': _moves,
+        'seconds': _watch.elapsed.inSeconds,
+      });
+      pointsWon = res.pointsWon;
     } catch (e) {
-      // Nothing was saved, so do not tell the fan they won. Let them retry.
-      debugPrint('PuzzlePlayScreen: batch commit error: $e');
+      // Τίποτα δεν αποθηκεύτηκε, άρα δεν λέμε στον φίλαθλο ότι κέρδισε.
+      debugPrint('PuzzlePlayScreen: submit error: $e');
       if (!mounted) return;
       setState(() => _saving = false);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: const Text('Δεν αποθηκεύτηκε. Έλεγξε τη σύνδεσή σου.'),
+          content: Text(gameSubmitError(e)),
           duration: const Duration(seconds: 8),
           action: SnackBarAction(label: 'Ξανά', onPressed: _onSolved),
         ),
@@ -266,11 +230,9 @@ class _PuzzlePlayScreenState extends State<PuzzlePlayScreen> {
     if (!mounted) return;
     setState(() => _saving = false);
 
-    // Keep the points shown around the app in step with what was saved.
-    if (prize != null && prize.isPoints && prize.pointsValue > 0) {
-      provider.updateUser(
-        user.copyWith(points: user.points + prize.pointsValue),
-      );
+    // Οι πόντοι που φαίνονται στην εφαρμογή να συμφωνούν με όσους γράφτηκαν.
+    if (pointsWon > 0) {
+      provider.updateUser(user.copyWith(points: user.points + pointsWon));
     }
 
     _showWinDialog(prize);

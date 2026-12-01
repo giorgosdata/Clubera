@@ -5,6 +5,7 @@ import '../../../core/providers/app_provider.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../models/game_model.dart';
 import '../../../models/trivia_question.dart';
+import '../data/game_submit.dart';
 import 'leaderboard_screen.dart';
 import 'penalty_play_screen.dart';
 import 'puzzle_play_screen.dart';
@@ -252,6 +253,7 @@ class TriviaPlayScreen extends StatefulWidget {
 
 class _TriviaPlayScreenState extends State<TriviaPlayScreen> {
   List<TriviaQuestion> _questions = [];
+  final Map<String, int> _answers = {};
   int _index = 0;
   int _correctCount = 0;
   int _pointsWon = 0;
@@ -329,6 +331,7 @@ class _TriviaPlayScreenState extends State<TriviaPlayScreen> {
     if (_showResult) return;
     final q = _questions[_index];
     final isCorrect = i == q.correctIndex;
+    _answers[q.id] = i;
     setState(() {
       _selectedAnswer = i;
       _showResult = true;
@@ -351,30 +354,21 @@ class _TriviaPlayScreenState extends State<TriviaPlayScreen> {
       final user = context.read<AppProvider>().user;
       if (user == null) return;
       try {
-        final batch = FirebaseFirestore.instance.batch();
-        batch.update(
-          FirebaseFirestore.instance.collection('users').doc(user.uid),
-          {'points': FieldValue.increment(_pointsWon)},
-        );
-        batch.set(FirebaseFirestore.instance.collection('game_plays').doc(), {
-          'userId': user.uid,
-          'userName': user.name,
-          'gameId': widget.game.id,
-          'gameTitle': widget.game.title,
-          'pointsWon': _pointsWon,
-          'playedAt': FieldValue.serverTimestamp(),
-        });
-        await batch.commit();
+        // Οι πόντοι υπολογίζονται και γράφονται από τον server.
+        final res = await submitGamePlay(widget.game.id, {'answers': _answers});
         if (mounted) {
           context.read<AppProvider>().updateUser(
-                user.copyWith(points: user.points + _pointsWon),
+                user.copyWith(points: user.points + res.pointsWon),
               );
-          setState(() => _finished = true);
+          setState(() {
+            _pointsWon = res.pointsWon;
+            _finished = true;
+          });
         }
       } catch (e) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Failed: $e'), backgroundColor: AppTheme.red),
+            SnackBar(content: Text(gameSubmitError(e)), backgroundColor: AppTheme.red),
           );
         }
       }
