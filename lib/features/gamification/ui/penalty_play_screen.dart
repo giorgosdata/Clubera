@@ -256,7 +256,12 @@ class _PenaltyPlayScreenState extends State<PenaltyPlayScreen>
                         ),
                         const SizedBox(height: 12),
                         ElevatedButton(
-                          style: ElevatedButton.styleFrom(backgroundColor: AppTheme.accent),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: AppTheme.accent,
+                            foregroundColor: AppTheme.surface,
+                            padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 14),
+                            textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                          ),
                           onPressed: () => Navigator.pop(context),
                           child: const Text('Επιστροφή'),
                         ),
