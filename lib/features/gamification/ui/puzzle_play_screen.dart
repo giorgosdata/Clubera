@@ -193,8 +193,15 @@ class _PuzzlePlayScreenState extends State<PuzzlePlayScreen> {
       return;
     }
 
-    final prize =
-        widget.game.prizes.isNotEmpty ? widget.game.prizes.first : null;
+    // Το δώρο είναι πάντα το ίδιο για όλους (όχι κλήρωση). Παλιά δώρα τύπου
+    // «Τίποτα» από την εποχή του τροχού αγνοούνται.
+    PrizeModel? prize;
+    for (final p in widget.game.prizes) {
+      if (!p.isNothing) {
+        prize = p;
+        break;
+      }
+    }
 
     final db = FirebaseFirestore.instance;
     final batch = db.batch();

@@ -1896,7 +1896,6 @@ class _AdminGamesTab extends StatelessWidget {
     final pointsCtrl = TextEditingController();
     final digitalContentCtrl = TextEditingController();
     String prizeType = 'points';
-    double weight = 1;
     XFile? prizePhoto;
     DateTime? redeemByDate;
 
@@ -1932,7 +1931,6 @@ class _AdminGamesTab extends StatelessWidget {
                     {'v': 'points', 'l': '🪙 Πόντοι'},
                     {'v': 'physical', 'l': '📦 Φυσικό'},
                     {'v': 'digital', 'l': '💾 Ψηφιακό'},
-                    {'v': 'nothing', 'l': '😔 Τίποτα'},
                   ].map((e) {
                     final selected = prizeType == e['v'];
                     return ChoiceChip(
@@ -2013,19 +2011,6 @@ class _AdminGamesTab extends StatelessWidget {
                   maxLines: 2,
                   decoration: const InputDecoration(labelText: 'Περιγραφή (optional)'),
                 ),
-                const SizedBox(height: 12),
-                Text(
-                  'Πιθανότητα: ${weight.toInt()}',
-                  style: const TextStyle(color: AppTheme.textSecondary, fontSize: 12),
-                ),
-                Slider(
-                  value: weight,
-                  min: 1,
-                  max: 5,
-                  divisions: 4,
-                  activeColor: AppTheme.accent,
-                  onChanged: (v) => setS(() => weight = v),
-                ),
                 const SizedBox(height: 8),
                 Row(
                   children: [
@@ -2077,7 +2062,6 @@ class _AdminGamesTab extends StatelessWidget {
                   'title': titleCtrl.text.trim(),
                   'type': prizeType,
                   'description': descCtrl.text.trim(),
-                  'weight': weight.toInt(),
                 };
                 if (prizeType == 'points' && pointsCtrl.text.isNotEmpty) {
                   data['pointsValue'] = int.tryParse(pointsCtrl.text) ?? 0;
