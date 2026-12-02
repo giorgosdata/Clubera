@@ -5,6 +5,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:provider/provider.dart';
 import '../../../core/notifications/notifications_service.dart';
 import '../../../core/providers/app_provider.dart';
+import '../../../core/services/points_service.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/feature_flags.dart';
 import '../../../core/utils/image_utils.dart';
@@ -2160,12 +2161,9 @@ class _RewardsPublicTab extends StatelessWidget {
               final provider = context.read<AppProvider>();
               if (user == null) return;
               try {
-                await FirebaseFirestore.instance
-                    .collection('users')
-                    .doc(user.uid)
-                    .update({'points': FieldValue.increment(-reward.pointsCost)});
+                final spent = await PointsService.redeemReward(reward.id);
                 provider.updateUser(
-                  user.copyWith(points: user.points - reward.pointsCost),
+                  user.copyWith(points: user.points - spent),
                 );
                 if (ctx.mounted) {
                   Navigator.pop(ctx);
@@ -2180,7 +2178,7 @@ class _RewardsPublicTab extends StatelessWidget {
                 if (ctx.mounted) setDlg(() => processing = false);
                 if (ctx.mounted) {
                   ScaffoldMessenger.of(ctx).showSnackBar(
-                    SnackBar(content: Text('Failed to redeem: $e'), backgroundColor: AppTheme.red),
+                    SnackBar(content: Text('Failed to redeem: ${PointsService.errorText(e)}'), backgroundColor: AppTheme.red),
                   );
                 }
               }

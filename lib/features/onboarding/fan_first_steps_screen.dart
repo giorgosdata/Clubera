@@ -9,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/notifications/notifications_service.dart';
 import '../../core/providers/app_provider.dart';
+import '../../core/services/points_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/image_utils.dart';
 import '../../core/widgets/club_ball.dart';
@@ -270,12 +271,16 @@ class _FanFirstStepsScreenState extends State<FanFirstStepsScreen>
     final uid = prov.user?.uid;
     if (uid == null) return;
     try {
-      await FirebaseFirestore.instance.collection('users').doc(uid).update({
-        'points': FieldValue.increment(amount),
-        'firstSteps.$key': true,
-      });
+      // Τους πόντους τους γράφει ο server (μία φορά ανά βήμα).
+      final won = await PointsService.claimFirstStep(key);
       final u = prov.user;
-      if (u != null) prov.updateUser(u.copyWith(points: u.points + amount));
+      if (u != null && won > 0) prov.updateUser(u.copyWith(points: u.points + won));
+      if (won != amount && mounted) {
+        setState(() {
+          _points += won - amount;
+          if (won == 0) _gain = 0;
+        });
+      }
     } catch (_) {
       // Not saved: take the points back so the screen matches the account.
       _awarded.remove(key);
