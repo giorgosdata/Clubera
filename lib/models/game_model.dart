@@ -3,13 +3,13 @@ import 'prize_model.dart';
 /// The game types fans can play: questions and interactive games.
 /// Games of chance (spin wheel, scratch card, daily bonus) were removed, and
 /// old documents of those types are hidden from fans.
-const kPlayableGameTypes = {'trivia', 'penalty', 'puzzle'};
+const kPlayableGameTypes = {'trivia', 'penalty', 'freekick', 'puzzle'};
 
 class GameModel {
   final String id;
   final String title;
   final String description;
-  final String type; // 'trivia' | 'penalty' | 'puzzle'
+  final String type; // 'trivia' | 'penalty' | 'freekick' | 'puzzle'
   final String emoji;
   final int minPoints;
   final int maxPoints;
@@ -59,6 +59,7 @@ class GameModel {
       case 'trivia':      return '🧠';
       case 'puzzle':      return '🧩';
       case 'penalty':     return '⚽';
+      case 'freekick':    return '🎯';
       default:            return emoji;
     }
   }
