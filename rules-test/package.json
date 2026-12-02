@@ -2,7 +2,7 @@
   "name": "clubera-rules-test",
   "private": true,
   "scripts": {
-    "test": "firebase emulators:exec --only firestore --project demo-clubera \"jest --runInBand\""
+    "test": "cp ../firestore.rules firestore.rules && firebase emulators:exec --only firestore --project demo-clubera \"jest --runInBand\""
   },
   "devDependencies": {
     "@firebase/rules-unit-testing": "^4.0.1",
