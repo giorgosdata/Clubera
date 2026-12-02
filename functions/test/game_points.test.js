@@ -48,10 +48,40 @@ describe("puzzle", () => {
 });
 
 describe("penalty", () => {
-  test("προπόνηση: 0 πόντοι μέχρι να γίνει δεξιότητας", () => {
+  test("παλιά έκδοση χωρίς shots: προπόνηση, 0 πόντοι", () => {
     const r = gp.scorePlay({ type: "penalty" }, { goals: 5 });
     expect(r.points).toBe(0);
     expect(r.details).toEqual({ goals: 5, practice: true });
+  });
+  test("πάνω γωνία με τέλειο χρονισμό: γκολ", () => {
+    expect(gp.resolvePenaltyShot(0, 75, 140, 0.72).goal).toBe(true);
+    expect(gp.resolvePenaltyShot(0, 285, 140, 0.72).goal).toBe(true);
+  });
+  test("στο κέντρο: απόκρουση", () => {
+    const r = gp.resolvePenaltyShot(0, 180, 180, 0.72);
+    expect(r.saved).toBe(true);
+  });
+  test("πολύ δυνατό σουτ ψηλά: άουτ", () => {
+    expect(gp.resolvePenaltyShot(0, 80, 140, 1).out).toBe(true);
+  });
+  test("ίδιο σουτ, ίδιο αποτέλεσμα (χωρίς τύχη)", () => {
+    const a = gp.resolvePenaltyShot(2, 100, 150, 0.6), b = gp.resolvePenaltyShot(2, 100, 150, 0.6);
+    expect(a).toEqual(b);
+  });
+  test("γύρος 5 σουτ: πόντοι από τα γκολ που ξαναϋπολογίζει ο server", () => {
+    const corner = { tx: 75, ty: 140, p: 0.72 }, centre = { tx: 180, ty: 180, p: 0.72 };
+    const r = gp.scorePlay({ type: "penalty", maxPoints: 100 }, { shots: [corner, corner, corner, corner, centre], goals: 5 });
+    expect(r.details.goals).toBe(4);
+    expect(r.points).toBe(3);
+    const r2 = gp.scorePlay({ type: "penalty", maxPoints: 100 }, { shots: [centre, centre, centre, centre, corner] });
+    expect(r2.points).toBe(1);
+  });
+  test("ελλιπής γύρος απορρίπτεται", () => {
+    expect(() => gp.scorePlay({ type: "penalty" }, { shots: [{ tx: 75, ty: 140, p: 0.72 }] })).toThrow();
+  });
+  test("λάθος τιμές δεν σπάνε τον υπολογισμό", () => {
+    const r = gp.scorePlay({ type: "penalty", maxPoints: 100 }, { shots: [{}, null, { tx: "x" }, { p: 9 }, {}] });
+    expect(r.points).toBeGreaterThanOrEqual(0);
   });
 });
 

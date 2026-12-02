@@ -6,8 +6,8 @@
 //
 // Κανόνες (αποφάσεις Γιώργου):
 // - Ποτέ τύχη. Πόντοι μόνο από γνώση ή δεξιότητα.
-// - Το πέναλτι, μέχρι να γίνει παιχνίδι δεξιότητας, είναι «προπόνηση» και
-//   δεν δίνει πόντους.
+// - Πέναλτι: παιχνίδι δεξιότητας, 1–3 πόντοι ανά γύρο 5 σουτ. Οι παλιές
+//   εκδόσεις (χωρίς `shots`) παίζουν «προπόνηση» χωρίς πόντους.
 // - Ίδιο ημερήσιο όριο για όλους (`dailyLimit` του παιχνιδιού, ανά ημέρα UTC).
 
 const PLAYABLE_TYPES = new Set(["trivia", "penalty", "puzzle"]);
@@ -46,6 +46,42 @@ function gameUnavailableReason(game, now) {
 function firstRealPrize(game) {
   const prizes = Array.isArray(game.prizes) ? game.prizes : [];
   return prizes.find((p) => p && p.type !== "nothing") || null;
+}
+
+// ─── Πέναλτι δεξιότητας ──────────────────────────────────────────────────
+// ΙΔΙΟΙ κανόνες με την εφαρμογή (lib/features/gamification/penalty/
+// penalty_engine.dart). Ο server ξαναϋπολογίζει κάθε σουτ από τη στόχευση
+// (tx, ty) και τη δύναμη (p): χωρίς τύχη, ίδιο σουτ → ίδιο αποτέλεσμα.
+const PENALTY = { goalL: 62, goalR: 298, goalT: 132, goalB: 211, keeperX: 180, sweet: 0.72, shots: 5 };
+const clampN = (v, a, b) => Math.max(a, Math.min(b, Number.isFinite(v) ? v : a));
+
+function resolvePenaltyShot(shot, tx, ty, p) {
+  const P = PENALTY;
+  tx = clampN(tx, P.goalL - 10, P.goalR + 10);
+  ty = clampN(ty, P.goalT - 10, P.goalB - 6);
+  p = clampN(p, 0, 1);
+  const hw = 0.11 - shot * 0.012;
+  const err = p - P.sweet;
+  const perfect = Math.abs(err) <= hw;
+  const extra = Math.max(0, Math.abs(err) - hw);
+  const side = tx - P.keeperX < 0 ? -1 : 1;
+  const fx = tx + side * extra * 80;
+  const fy = ty - err * (perfect ? 16 : 110);
+  const v = 0.55 + 0.45 * p;
+  const t = 0.52 / v;
+  const height = Math.max(0, Math.min(1, (fy - P.goalT) / (P.goalB - P.goalT)));
+  const tk = height < 0.3 ? 0.72 : height < 0.65 ? 0.88 : 1;
+  const travel = Math.max(0, t - 0.18) * 180 * tk;
+  const reach = height < 0.3 ? 26 : height < 0.65 ? 31 : 38;
+  const kx = P.keeperX + Math.max(-travel, Math.min(travel, fx - P.keeperX));
+  const out = fx < P.goalL + 3 || fx > P.goalR - 3 || fy < P.goalT + 3;
+  const post = !out && (fx < P.goalL + 8 || fx > P.goalR - 8 || fy < P.goalT + 8);
+  const saved = !out && !post && Math.abs(fx - kx) <= reach;
+  return { goal: !out && !post && !saved, saved, out, post, perfect, fx, fy };
+}
+
+function penaltyPoints(goals) {
+  return goals >= 4 ? 3 : goals >= 2 ? 2 : goals >= 1 ? 1 : 0;
 }
 
 // Υπολογίζει το αποτέλεσμα μιας συμμετοχής. Καθαρή συνάρτηση για τα tests.
@@ -90,9 +126,22 @@ function scorePlay(game, input, questions) {
   }
 
   if (game.type === "penalty") {
-    const goals = Math.min(Math.max(0, toInt(data.goals, 0)), 10);
-    // Προπόνηση: δεν δίνει πόντους μέχρι να γίνει παιχνίδι δεξιότητας.
-    return { points: 0, details: { goals, practice: true }, prize: null };
+    const shots = Array.isArray(data.shots) ? data.shots.slice(0, PENALTY.shots) : null;
+    if (!shots) {
+      // Παλιές εκδόσεις της εφαρμογής: προπόνηση χωρίς πόντους.
+      const goals = Math.min(Math.max(0, toInt(data.goals, 0)), 10);
+      return { points: 0, details: { goals, practice: true }, prize: null };
+    }
+    if (shots.length !== PENALTY.shots) throw new Error("Ο γύρος δεν ολοκληρώθηκε.");
+    let goals = 0;
+    let perfect = 0;
+    shots.forEach((sh, i) => {
+      const r = resolvePenaltyShot(i, Number(sh && sh.tx), Number(sh && sh.ty), Number(sh && sh.p));
+      if (r.goal) goals++;
+      if (r.perfect) perfect++;
+    });
+    const points = Math.min(penaltyPoints(goals), maxPoints);
+    return { points, details: { goals, perfect, practice: false }, prize: null };
   }
 
   throw new Error("Αυτό το παιχνίδι δεν είναι διαθέσιμο.");
@@ -105,4 +154,6 @@ module.exports = {
   gameUnavailableReason,
   firstRealPrize,
   scorePlay,
+  resolvePenaltyShot,
+  penaltyPoints,
 };

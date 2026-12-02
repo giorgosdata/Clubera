@@ -1,18 +1,23 @@
-import 'dart:math';
-import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
+import 'dart:ui' as ui;
+
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
+
 import '../../../core/providers/app_provider.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../models/game_model.dart';
 import '../data/game_submit.dart';
+import '../penalty/penalty_engine.dart';
+import '../penalty/penalty_painter.dart';
+import '../penalty/penalty_sounds.dart';
 
-/// Πέναλτι: ο παίκτης σουτάρει 5 φορές σε μία από τις 3 ζώνες του τέρματος.
-/// Ο τερματοφύλακας βουτάει τυχαία σε μία ζώνη. Τα γκολ είναι η βαθμολογία.
-///
-/// Οι πόντοι προκύπτουν μόνο από τα γκολ (`goals × pointsPerGoal`), και
-/// δεν συνδέονται με δώρα ή κλήρωση. Η κατάταξη βασίζεται στους πόντους.
+/// Πέναλτι δεξιότητας: 5 σουτ. Ο φίλαθλος στοχεύει μέσα στην εστία και
+/// σταματά τη μπάρα δύναμης στο πράσινο. Χωρίς τύχη: ο τερματοφύλακας
+/// αντιδρά πάντα με τον ίδιο τρόπο. Ο server ξαναϋπολογίζει κάθε σουτ
+/// και δίνει τους πόντους (1–3 ανά γύρο).
 class PenaltyPlayScreen extends StatefulWidget {
   final GameModel game;
   const PenaltyPlayScreen({super.key, required this.game});
@@ -21,64 +26,58 @@ class PenaltyPlayScreen extends StatefulWidget {
   State<PenaltyPlayScreen> createState() => _PenaltyPlayScreenState();
 }
 
-class _PenaltyPlayScreenState extends State<PenaltyPlayScreen>
-    with SingleTickerProviderStateMixin {
-  static const int _totalKicks = 5;
-  static const List<String> _zoneLabels = ['Αριστερά', 'Κέντρο', 'Δεξιά'];
+class _PenaltyPlayScreenState extends State<PenaltyPlayScreen> with SingleTickerProviderStateMixin {
+  static const _imageNames = [
+    'stadium', 'keeper_ready', 'keeper_push', 'keeper_high', 'keeper_low',
+    'shooter_ready', 'shooter_run', 'shooter_windup', 'shooter_kick', 'shooter_follow',
+  ];
 
-  // Σκηνή: φωτογραφία stadium.jpg (1744x2336). Όλες οι θέσεις είναι κλάσματα
-  // του πλάτους (w) και του ύψους (h) της εικόνας, ώστε να ταιριάζουν ακριβώς.
-  static const double _sceneAspect = 0.8112; // stadium.jpg (1100 px wide)
-  static const double _goalL = 0.121, _goalR = 0.879; // άκρα τέρματος (x), συμμετρικά
-  static const double _goalT = 0.161, _goalB = 0.382; // άνω/κάτω άκρο (y)
-  static const double _spotX = 0.5, _spotY = 0.714; // σημείο πέναλτι, στο κέντρο
-  // Στόχοι μέσα στο τέρμα (κλάσμα του τέρματος), συμμετρικοί.
-  static const List<double> _targetX = [1 / 6, 0.5, 5 / 6];
-  // Θέση του κέντρου της βουτιάς (πιο κοντά στο κέντρο της εστίας).
-  static const List<double> _diveCenterX = [0.27, 0.5, 0.73];
-  static const double _targetY = 0.4;
-  // Μεγέθη σε σχέση με τη σκηνή (ύψος / πλάτος).
-  static const double _shooterH = 0.40; // του ύψους
-  static const double _keeperH = 0.75; // του ύψους τέρματος
-  static const double _keeperAspect = 0.741; // keeper.png
-  static const double _diveAspect = 2.7; // keeper_dive_*.png
-  static const double _ballH = 0.062; // του ύψους σκηνής (μεγαλύτερη, μπροστά από τον σουτέρ)
-  static const double _diveW = 0.52; // του πλάτους του τέρματος
-
-  // Χρονισμός (κλάσμα της συνολικής κίνησης).
-  static const double _kickAt = 0.14; // η μπάλα φεύγει από το πόδι
-  static const double _impactAt = 0.62; // επαφή με τέρμα ή τερματοφύλακα
-  static const double _endAt = 0.92;
-
-  final Random _rng = Random();
-  late final AnimationController _anim = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 1400),
-  );
+  final PenaltyScene _scene = PenaltyScene();
+  final PenaltySounds _sounds = PenaltySounds();
+  final ValueNotifier<int> _frame = ValueNotifier<int>(0);
+  final Map<String, ui.Image> _images = {};
+  late final Ticker _ticker;
+  Duration _last = Duration.zero;
 
   bool _checking = true;
   bool _canPlay = false;
+  bool _loading = true;
   String? _limitMessage;
-
-  int _kicks = 0;
-  int _goals = 0;
-  bool _busy = false;
-  bool _finished = false;
-  int? _shotZone;
-  int? _keeperZone;
-  String? _result;
+  bool _submitting = false;
+  bool _submitted = false;
   int _pointsWon = 0;
+  String? _submitError;
 
   @override
   void initState() {
     super.initState();
+    _ticker = createTicker(_tick);
     Future.microtask(_checkLimit);
+    _loadImages();
   }
 
   @override
   void dispose() {
-    _anim.dispose();
+    _ticker.dispose();
+    _sounds.dispose();
+    _frame.dispose();
     super.dispose();
+  }
+
+  Future<void> _loadImages() async {
+    for (final n in _imageNames) {
+      try {
+        final data = await rootBundle.load('assets/games/penalty/$n.webp');
+        final codec = await ui.instantiateImageCodec(data.buffer.asUint8List());
+        final frame = await codec.getNextFrame();
+        _images[n] = frame.image;
+      } catch (e) {
+        debugPrint('Penalty: image $n failed: $e');
+      }
+    }
+    if (!mounted) return;
+    setState(() => _loading = false);
+    _ticker.start();
   }
 
   Future<void> _checkLimit() async {
@@ -115,78 +114,105 @@ class _PenaltyPlayScreenState extends State<PenaltyPlayScreen>
       setState(() {
         _checking = false;
         _canPlay = false;
-        _limitMessage = 'Σφάλμα: $e';
+        _limitMessage = 'Δεν μπόρεσα να ελέγξω το όριο. Δοκίμασε ξανά.';
       });
     }
   }
 
-  Future<void> _shoot(int zone) async {
-    if (_busy || _finished || !_canPlay) return;
-    final keeper = _rng.nextInt(3);
-    setState(() {
-      _busy = true;
-      _shotZone = zone;
-      _keeperZone = keeper;
-      _result = null;
-    });
-
-    // Όλη η κίνηση (προετοιμασία, σουτ, πτήση, βουτιά) σε ένα animation.
-    await _anim.forward(from: 0);
-    if (!mounted) return;
-    final scored = zone != keeper;
-    setState(() {
-      if (scored) _goals++;
-      _result = scored ? 'ΓΚΟΛ!' : 'Σεηβ!';
-    });
-    if (scored) {
-      HapticFeedback.heavyImpact();
-    } else {
-      HapticFeedback.lightImpact();
+  void _tick(Duration elapsed) {
+    final dt = ((elapsed - _last).inMicroseconds / 1e6).clamp(0.0, 0.05);
+    _last = elapsed;
+    final before = _scene.phase;
+    _scene.update(dt);
+    for (final e in _scene.events) {
+      _onEvent(e);
     }
+    _scene.events.clear();
+    _frame.value++;
+    if (before != _scene.phase && mounted) setState(() {});
+  }
 
-    await Future.delayed(const Duration(milliseconds: 800));
-    if (!mounted) return;
-    _kicks++;
-    if (_kicks >= _totalKicks) {
-      await _finish();
-    } else {
-      // Επιστροφή όλων στη θέση εκκίνησης πριν το επόμενο σουτ.
-      await _anim.animateBack(0, duration: const Duration(milliseconds: 500));
-      if (!mounted) return;
-      setState(() {
-        _busy = false;
-        _shotZone = null;
-        _keeperZone = null;
-        _result = null;
-      });
+  void _onEvent(String e) {
+    switch (e) {
+      case 'whistle':
+        _sounds.play('whistle', volume: 0.7);
+      case 'kick':
+        _sounds.play('kick');
+      case 'goal':
+        HapticFeedback.heavyImpact();
+        _sounds.play('goal');
+      case 'save':
+        HapticFeedback.lightImpact();
+        _sounds.play('save', volume: 0.8);
+      case 'post':
+        HapticFeedback.mediumImpact();
+        _sounds.play('post', volume: 0.8);
+      case 'out':
+        _sounds.play('out', volume: 0.8);
+      case 'end':
+        _submit();
     }
   }
 
-  Future<void> _finish() async {
+  void _onTapScene(TapDownDetails d, Size size) {
+    if (!_canPlay || _loading) return;
+    _sounds.startCrowd();
+    if (_scene.phase == PenaltyPhase.power) {
+      _scene.shoot();
+      return;
+    }
+    final x = d.localPosition.dx * PenaltyRules.w / size.width;
+    final y = d.localPosition.dy * PenaltyRules.h / size.height;
+    if (_scene.aim(x, y)) setState(() {});
+  }
+
+  void _onShootButton() {
+    _sounds.startCrowd();
+    _scene.shoot();
+  }
+
+  Future<void> _submit() async {
+    if (_submitting || _submitted) return;
     final provider = context.read<AppProvider>();
     final user = provider.user;
-    setState(() {
-      _finished = true;
-      _canPlay = false;
-      _busy = false;
-      _pointsWon = 0;
-    });
     if (user == null) return;
-
+    setState(() {
+      _submitting = true;
+      _submitError = null;
+    });
     try {
-      // Ο server καταγράφει τη συμμετοχή. Το πέναλτι είναι προπόνηση και
-      // δεν δίνει πόντους μέχρι να γίνει παιχνίδι δεξιότητας.
-      final res = await submitGamePlay(widget.game.id, {'goals': _goals});
+      final res = await submitGamePlay(widget.game.id, {
+        'shots': _scene.inputs.map((s) => s.toJson()).toList(),
+      });
       if (!mounted) return;
-      setState(() => _pointsWon = res.pointsWon);
+      setState(() {
+        _pointsWon = res.pointsWon;
+        _submitted = true;
+        _submitting = false;
+        _canPlay = false;
+      });
       if (res.pointsWon > 0) {
         provider.updateUser(user.copyWith(points: user.points + res.pointsWon));
       }
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(gameSubmitError(e)), backgroundColor: AppTheme.red),
-      );
+      setState(() {
+        _submitting = false;
+        _submitError = gameSubmitError(e);
+      });
+    }
+  }
+
+  String get _stepText {
+    switch (_scene.phase) {
+      case PenaltyPhase.aim:
+        return 'Πάτα μέσα στην εστία, εκεί που θέλεις να σουτάρεις';
+      case PenaltyPhase.power:
+        return 'Πάτα «ΣΟΥΤ!» όταν η λευκή γραμμή είναι στο πράσινο';
+      case PenaltyPhase.end:
+        return 'Τέλος!';
+      default:
+        return _scene.message.isEmpty ? '⚽' : _scene.message;
     }
   }
 
@@ -197,344 +223,263 @@ class _PenaltyPlayScreenState extends State<PenaltyPlayScreen>
       appBar: AppBar(
         title: Text(widget.game.title),
         backgroundColor: Colors.transparent,
+        actions: [
+          IconButton(
+            tooltip: _sounds.muted ? 'Άνοιγμα ήχου' : 'Κλείσιμο ήχου',
+            icon: Icon(_sounds.muted ? Icons.volume_off : Icons.volume_up),
+            onPressed: () async {
+              await _sounds.setMuted(!_sounds.muted);
+              if (mounted) setState(() {});
+            },
+          ),
+        ],
       ),
-      body: _checking
+      body: (_checking || _loading)
           ? const Center(child: CircularProgressIndicator())
-          : Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                children: [
-                  if (_limitMessage != null && !_finished)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 12),
-                      child: Text(
-                        _limitMessage!,
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(color: AppTheme.textSecondary),
-                      ),
-                    ),
-                  Text(
-                    'Γκολ: $_goals / $_kicks',
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 22,
-                      fontWeight: FontWeight.w900,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    'Προπόνηση · χωρίς πόντους (έρχεται νέα έκδοση)',
-                    style: const TextStyle(color: AppTheme.textSecondary, fontSize: 12),
-                  ),
-                  const SizedBox(height: 8),
-                  Center(child: SizedBox(width: 300, child: _goalArea())),
-                  const SizedBox(height: 8),
-                  SizedBox(
-                    height: 32,
-                    child: Text(
-                      _result ?? (_busy ? '' : 'Διάλεξε ζώνη για να σουτάρεις'),
-                      style: TextStyle(
-                        color: _result == 'ΓΚΟΛ!' ? AppTheme.accent : Colors.white70,
-                        fontSize: 22,
-                        fontWeight: FontWeight.w900,
-                      ),
-                    ),
-                  ),
-                  const Spacer(),
-                  if (_finished)
-                    Column(
-                      children: [
-                        Text(
-                          _pointsWon > 0
-                              ? 'Κέρδισες $_pointsWon πόντους!'
-                              : 'Έβαλες $_goals γκολ! Καλή προπόνηση.',
-                          style: const TextStyle(
-                            color: AppTheme.accent,
-                            fontSize: 18,
-                            fontWeight: FontWeight.bold,
+          : SafeArea(
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 480),
+                  child: ListView(
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+                    children: [
+                      if (_limitMessage != null && _scene.phase != PenaltyPhase.end)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 10),
+                          child: Text(
+                            _limitMessage!,
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w600),
+                          ),
+                        ),
+                      _hud(),
+                      const SizedBox(height: 8),
+                      _step(),
+                      const SizedBox(height: 10),
+                      _sceneView(),
+                      const SizedBox(height: 12),
+                      if (_scene.phase != PenaltyPhase.end) ...[
+                        _powerBar(),
+                        const SizedBox(height: 12),
+                        SizedBox(
+                          height: 60,
+                          child: ElevatedButton(
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: AppTheme.accent,
+                              foregroundColor: AppTheme.surface,
+                              disabledBackgroundColor: AppTheme.accent.withValues(alpha: 0.3),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                              textStyle: const TextStyle(fontSize: 22, fontWeight: FontWeight.w900),
+                            ),
+                            onPressed: _canPlay && _scene.phase == PenaltyPhase.power ? _onShootButton : null,
+                            child: const Text('ΣΟΥΤ!'),
                           ),
                         ),
                         const SizedBox(height: 12),
-                        ElevatedButton(
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: AppTheme.accent,
-                            foregroundColor: AppTheme.surface,
-                            padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 14),
-                            textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-                          ),
-                          onPressed: () => Navigator.pop(context),
-                          child: const Text('Επιστροφή'),
+                        const Text(
+                          'Συμβουλή: οι πάνω γωνίες είναι οι πιο δύσκολες για τον τερματοφύλακα — αλλά αν το σουτ βγει πολύ δυνατό, φεύγει πάνω από το δοκάρι.',
+                          style: TextStyle(color: AppTheme.textSecondary, fontSize: 14),
                         ),
-                      ],
-                    ),
-                ],
+                      ] else
+                        _resultCard(),
+                    ],
+                  ),
+                ),
               ),
             ),
     );
   }
 
-  /// Τιμή ενός διαστήματος [begin, end] του animation, με καμπύλη.
-  static double _ease(double v, double begin, double end, Curve curve) {
-    final t = ((v - begin) / (end - begin)).clamp(0.0, 1.0);
-    return curve.transform(t);
-  }
-
-  /// Τετραγωνική καμπύλη Bezier στο έδαφος.
-  static Offset _bezier(Offset p0, Offset p1, Offset p2, double t) {
-    final u = 1 - t;
-    return Offset(
-      u * u * p0.dx + 2 * u * t * p1.dx + t * t * p2.dx,
-      u * u * p0.dy + 2 * u * t * p1.dy + t * t * p2.dy,
+  Widget _hud() {
+    return Row(
+      children: [
+        for (var i = 0; i < PenaltyRules.shots; i++)
+          Container(
+            margin: const EdgeInsets.only(right: 8),
+            width: 18,
+            height: 18,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: _scene.results[i] == true
+                  ? const Color(0xFF3DDC84)
+                  : _scene.results[i] == false
+                      ? const Color(0xFFFF6B6B)
+                      : Colors.transparent,
+              border: Border.all(
+                width: 2,
+                color: i == _scene.shot && _scene.phase != PenaltyPhase.end
+                    ? AppTheme.accent
+                    : _scene.results[i] == null
+                        ? const Color(0xFF4A63A8)
+                        : Colors.transparent,
+              ),
+            ),
+          ),
+        const Spacer(),
+        Text(
+          '${_scene.goals} γκολ',
+          style: const TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.w900),
+        ),
+      ],
     );
   }
 
-  Widget _goalArea() {
+  Widget _step() {
+    final n = _scene.phase == PenaltyPhase.aim ? '1' : _scene.phase == PenaltyPhase.power ? '2' : '⚽';
+    return Container(
+      constraints: const BoxConstraints(minHeight: 56),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(color: const Color(0xFF0E2A73), borderRadius: BorderRadius.circular(14)),
+      child: Row(
+        children: [
+          Container(
+            width: 32,
+            height: 32,
+            alignment: Alignment.center,
+            decoration: const BoxDecoration(color: AppTheme.accent, shape: BoxShape.circle),
+            child: Text(n, style: const TextStyle(color: AppTheme.surface, fontWeight: FontWeight.w900, fontSize: 16)),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              _stepText,
+              style: const TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w700),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _sceneView() {
     return AspectRatio(
-      aspectRatio: _sceneAspect,
-      child: AnimatedBuilder(
-        animation: _anim,
-        builder: (context, _) {
-          return LayoutBuilder(
+      aspectRatio: PenaltyRules.w / PenaltyRules.h,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(18),
+        child: LayoutBuilder(
+          builder: (context, c) {
+            final size = Size(c.maxWidth, c.maxHeight);
+            return GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTapDown: (d) => _onTapScene(d, size),
+              child: CustomPaint(
+                size: size,
+                painter: PenaltyPainter(_scene, _images, repaint: _frame),
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget _powerBar() {
+    final hw = PenaltyRules.halfWidth(_scene.shot);
+    return Column(
+      children: [
+        SizedBox(
+          height: 34,
+          child: LayoutBuilder(
             builder: (context, c) {
               final w = c.maxWidth;
-              final h = c.maxHeight;
-              final v = _anim.value;
-
-              // Γεωμετρία σε pixels, από τα κλάσματα της σκηνής.
-              final goalLeft = _goalL * w;
-              final goalW = (_goalR - _goalL) * w;
-              final goalTop = _goalT * h;
-              final goalH = (_goalB - _goalT) * h;
-              final goalBottom = _goalB * h;
-              final cx = _spotX * w;
-              final spot = Offset(cx, _spotY * h);
-              final ballBase = _ballH * h;
-
-              final shot = _shotZone ?? 1;
-              final keep = _keeperZone ?? 1;
-              final scored = _shotZone != null && shot != keep;
-
-              // Στόχος μέσα στο τέρμα.
-              final target = Offset(
-                goalLeft + _targetX[shot] * goalW,
-                goalTop + _targetY * goalH,
-              );
-
-              // ── Μπάλα: έδαφος + ύψος ──
-              final kickT = _ease(v, _kickAt, _impactAt, Curves.easeOutCubic);
-              final groundImpact = Offset(target.dx, goalBottom);
-              final Offset impact;
-              final double heightAtImpact;
-              if (scored) {
-                impact = target;
-                heightAtImpact = groundImpact.dy - target.dy;
-              } else {
-                // Η μπάλα σταματά στα χέρια του τερματοφύλακα.
-                final keeperCenterY = goalTop + goalH * 0.55;
-                impact = Offset(cx + (target.dx - cx) * 0.9, keeperCenterY - goalH * 0.12);
-                heightAtImpact = groundImpact.dy - impact.dy;
-              }
-              final arc = sin(pi * kickT) * h * 0.09;
-              // Η μπάλα στέκεται λίγο πιο μπροστά από τα πόδια του σουτέρ (πιο κοντά στην κάμερα).
-              final ballStart = Offset(spot.dx, spot.dy - h * 0.015);
-              var ground = _bezier(
-                ballStart,
-                Offset((spot.dx + groundImpact.dx) / 2, spot.dy - h * 0.25),
-                groundImpact,
-                kickT,
-              );
-              var height = heightAtImpact * kickT + arc;
-
-              // Αναπήδηση μετά τη σεηβ: προς τα έξω και προς την κάμερα.
-              final bounceT = _ease(v, _impactAt, _endAt, Curves.easeOut);
-              if (!scored && v > _impactAt) {
-                final outward = impact.dx >= cx ? w * 0.22 : -w * 0.22;
-                final reboundGround = Offset(impact.dx + outward, spot.dy - h * 0.02);
-                ground = Offset.lerp(groundImpact, reboundGround, bounceT)!;
-                height = heightAtImpact * (1 - bounceT) +
-                    sin(pi * bounceT) * h * 0.05 * (1 - bounceT);
-              }
-
-              final ballCenter = Offset(ground.dx, ground.dy - height);
-              // Βάθος: η μπάλα μικραίνει καθώς πηγαίνει στο τέρμα.
-              final depthScale = 1 - 0.4 * kickT;
-              final ballSize = ballBase * depthScale;
-              final shadowAlpha =
-                  (0.4 * (1 - height / (h * 0.4))).clamp(0.08, 0.4).toDouble();
-
-              // ── Σουτέρ ──
-              final kickStarted = v >= _kickAt;
-              final shooterAsset = kickStarted
-                  ? 'assets/images/penalty/shooter_kick.png'
-                  : 'assets/images/penalty/shooter_run.png';
-              final shooterHeight = h * _shooterH;
-              final run = _ease(v, 0.0, _kickAt, Curves.easeIn);
-              final shooterTilt = run * 0.18;
-
-              // ── Τερματοφύλακας ──
-              final keeperStandH = goalH * _keeperH;
-              final keeperStandW = keeperStandH * _keeperAspect;
-              final dive = _ease(v, 0.08, 0.5, Curves.easeOutBack);
-              final keeperRest = Offset(cx, goalTop + goalH * 0.6);
-              final keeperDiveTarget = Offset(
-                goalLeft + _diveCenterX[keep] * goalW,
-                goalBottom - goalH * 0.3,
-              );
-              final keeperPos = keep == 1
-                  ? keeperRest
-                  : Offset.lerp(keeperRest, keeperDiveTarget, dive)!;
-              final diving = keep != 1 && dive > 0.05;
-              final diveW = goalW * _diveW;
-              final diveHalfH = diveW / _diveAspect / 2;
-
-              final crouch = v < _kickAt ? sin(pi * v / _kickAt) * 0.05 : 0.0;
-
-              return Stack(
-                clipBehavior: Clip.hardEdge,
-                children: [
-                  // Φόντο σκηνής.
-                  Positioned.fill(
-                    child: Image.asset(
-                      'assets/images/penalty/stadium.jpg',
-                      fit: BoxFit.fill,
-                      filterQuality: FilterQuality.high,
+              return ClipRRect(
+                borderRadius: BorderRadius.circular(17),
+                child: Stack(
+                  children: [
+                    Container(
+                      decoration: const BoxDecoration(
+                        gradient: LinearGradient(
+                          colors: [Color(0xFF24407E), Color(0xFF3A5AA8), Color(0xFFFF8A5C)],
+                          stops: [0, 0.55, 1],
+                        ),
+                      ),
                     ),
-                  ),
-                  // Ετικέτες ζωνών πάνω από τα τρίτα του τέρματος.
-                  Positioned(
-                    left: goalLeft,
-                    top: goalTop - 26,
-                    width: goalW,
-                    height: 22,
-                    child: Row(
-                      children: List.generate(3, (i) {
-                        return Expanded(
-                          child: Center(
-                            child: Text(
-                              _zoneLabels[i],
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 12,
-                                fontWeight: FontWeight.w700,
-                                shadows: [Shadow(color: Colors.black, blurRadius: 4)],
-                              ),
-                            ),
-                          ),
-                        );
-                      }),
-                    ),
-                  ),
-                  // Τερματοφύλακας.
-                  if (!diving)
                     Positioned(
-                      left: keeperPos.dx - keeperStandW / 2,
-                      top: keeperPos.dy - keeperStandH / 2,
-                      child: Transform(
-                        alignment: Alignment.bottomCenter,
-                        transform: Matrix4.diagonal3Values(1, 1 - crouch, 1),
-                        child: Image.asset(
-                          'assets/images/penalty/keeper.png',
-                          height: keeperStandH,
-                          filterQuality: FilterQuality.high,
-                        ),
-                      ),
-                    )
-                  else
-                    Positioned(
-                      left: keeperPos.dx - diveW / 2,
-                      top: keeperPos.dy - diveHalfH,
-                      child: Image.asset(
-                        keep == 0
-                            ? 'assets/images/penalty/keeper_dive_left.png'
-                            : 'assets/images/penalty/keeper_dive_right.png',
-                        width: diveW,
-                        filterQuality: FilterQuality.high,
-                      ),
+                      left: (PenaltyRules.sweet - hw) * w,
+                      width: hw * 2 * w,
+                      top: 0,
+                      bottom: 0,
+                      child: Container(color: const Color(0xFF3DDC84)),
                     ),
-                  // Σκιά μπάλας στο έδαφος.
-                  Positioned(
-                    left: ground.dx - ballSize * 0.5,
-                    top: ground.dy - ballSize * 0.12,
-                    child: Container(
-                      width: ballSize,
-                      height: ballSize * 0.28,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: Colors.black.withValues(alpha: shadowAlpha),
-                      ),
-                    ),
-                  ),
-                  // Μπάλα.
-                  Positioned(
-                    left: ballCenter.dx - ballSize / 2,
-                    top: ballCenter.dy - ballSize / 2,
-                    child: Transform.rotate(
-                      angle: kickT * 10,
-                      child: SizedBox(
-                        width: ballSize,
-                        height: ballSize,
-                        child: Image.asset(
-                          'assets/images/penalty/ball.png',
-                          fit: BoxFit.contain,
-                          filterQuality: FilterQuality.high,
-                        ),
-                      ),
-                    ),
-                  ),
-                  // Σουτέρ, με τα πόδια στο σημείο πέναλτι. Το Align τον κεντράρει.
-                  Positioned(
-                    left: 0,
-                    right: 0,
-                    top: spot.dy + h * 0.05 - shooterHeight,
-                    height: shooterHeight,
-                    child: Transform.rotate(
-                      angle: shooterTilt,
-                      alignment: Alignment.bottomCenter,
-                      child: Align(
-                        alignment: Alignment.bottomCenter,
-                        child: Image.asset(
-                          shooterAsset,
-                          height: shooterHeight,
-                          filterQuality: FilterQuality.high,
-                        ),
-                      ),
-                    ),
-                  ),
-                  // Περιοχές πατήματος: τα τρίτα του τέρματος.
-                  Positioned(
-                    left: goalLeft,
-                    top: goalTop,
-                    width: goalW,
-                    height: goalH,
-                    child: Row(
-                      children: List.generate(3, (i) {
-                        final isShot = _shotZone == i;
-                        return Expanded(
-                          child: GestureDetector(
-                            behavior: HitTestBehavior.opaque,
-                            onTap: (_canPlay && !_busy && !_finished)
-                                ? () => _shoot(i)
-                                : null,
-                            child: Container(
-                              decoration: BoxDecoration(
-                                border: isShot
-                                    ? Border.all(
-                                        color: AppTheme.accent.withValues(alpha: 0.8),
-                                        width: 2,
-                                      )
-                                    : null,
-                              ),
-                            ),
+                    ValueListenableBuilder<int>(
+                      valueListenable: _frame,
+                      builder: (context, _, __) => Positioned(
+                        left: (_scene.power * w - 3).clamp(0.0, w - 6),
+                        width: 6,
+                        top: 0,
+                        bottom: 0,
+                        child: Container(
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(3),
+                            boxShadow: const [BoxShadow(color: Colors.white, blurRadius: 8)],
                           ),
-                        );
-                      }),
+                        ),
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               );
             },
-          );
-        },
+          ),
+        ),
+        const SizedBox(height: 4),
+        const Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text('Αδύναμο', style: TextStyle(color: AppTheme.textSecondary, fontSize: 13)),
+            Text('Τέλειο', style: TextStyle(color: AppTheme.textSecondary, fontSize: 13)),
+            Text('Πολύ δυνατό', style: TextStyle(color: AppTheme.textSecondary, fontSize: 13)),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _resultCard() {
+    final g = _scene.goals;
+    final title = g >= 4 ? 'Εξαιρετικός εκτελεστής!' : g >= 2 ? 'Καλή προσπάθεια!' : 'Συνέχισε την προπόνηση!';
+    return Container(
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(color: const Color(0xFF0E2A73), borderRadius: BorderRadius.circular(18)),
+      child: Column(
+        children: [
+          Text(title, style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w700)),
+          const SizedBox(height: 6),
+          Text('$g/5', style: const TextStyle(color: AppTheme.accent, fontSize: 52, fontWeight: FontWeight.w900, height: 1)),
+          const SizedBox(height: 6),
+          Text(
+            'Τέλειος χρονισμός σε ${_scene.perfect} από 5 σουτ.',
+            style: const TextStyle(color: Colors.white70, fontSize: 15),
+          ),
+          const SizedBox(height: 10),
+          if (_submitting)
+            const Padding(padding: EdgeInsets.all(8), child: CircularProgressIndicator())
+          else if (_submitError != null) ...[
+            Text(_submitError!, textAlign: TextAlign.center, style: const TextStyle(color: Color(0xFFFFB0B0))),
+            TextButton(onPressed: _submit, child: const Text('Ξαναδοκίμασε')),
+          ] else if (_submitted)
+            Text(
+              _pointsWon > 0 ? 'Κέρδισες $_pointsWon ${_pointsWon == 1 ? 'πόντο' : 'πόντους'}!' : 'Καλή προπόνηση! Την επόμενη φορά θα μπει.',
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: AppTheme.accent, fontSize: 18, fontWeight: FontWeight.bold),
+            ),
+          const SizedBox(height: 14),
+          SizedBox(
+            width: double.infinity,
+            height: 56,
+            child: ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppTheme.accent,
+                foregroundColor: AppTheme.surface,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                textStyle: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900),
+              ),
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Επιστροφή'),
+            ),
+          ),
+        ],
       ),
     );
   }
