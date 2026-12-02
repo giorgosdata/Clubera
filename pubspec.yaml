@@ -48,6 +48,7 @@ dependencies:
   excel: ^4.0.6
   crypto: ^3.0.6
   web: ^1.1.0
+  audioplayers: ^6.1.0
 
 dev_dependencies:
   flutter_test:
@@ -77,4 +78,5 @@ flutter:
     - assets/images/
     - assets/images/balls/
     - assets/images/penalty/
+    - assets/games/penalty/
     - assets/adi-registration.properties
