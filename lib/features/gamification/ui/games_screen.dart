@@ -8,6 +8,7 @@ import '../../../models/trivia_question.dart';
 import '../data/game_submit.dart';
 import 'leaderboard_screen.dart';
 import 'penalty_play_screen.dart';
+import 'freekick_play_screen.dart';
 import 'puzzle_play_screen.dart';
 
 class GamesScreen extends StatelessWidget {
@@ -234,6 +235,7 @@ class _GameCard extends StatelessWidget {
         builder: (_) => switch (game.type) {
               'trivia' => TriviaPlayScreen(game: game),
               'penalty' => PenaltyPlayScreen(game: game),
+              'freekick' => FreekickPlayScreen(game: game),
               _ => PuzzlePlayScreen(game: game),
             },
       ),

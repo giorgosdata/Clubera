@@ -10,7 +10,7 @@
 //   εκδόσεις (χωρίς `shots`) παίζουν «προπόνηση» χωρίς πόντους.
 // - Ίδιο ημερήσιο όριο για όλους (`dailyLimit` του παιχνιδιού, ανά ημέρα UTC).
 
-const PLAYABLE_TYPES = new Set(["trivia", "penalty", "puzzle"]);
+const PLAYABLE_TYPES = new Set(["trivia", "penalty", "freekick", "puzzle"]);
 const TRIVIA_MAX_QUESTIONS = 5;
 const TRIVIA_DEFAULT_POINTS = 10;
 // Λιγότερο από αυτό δεν είναι ανθρώπινη λύση παζλ 3x3.
@@ -84,6 +84,45 @@ function penaltyPoints(goals) {
   return goals >= 4 ? 3 : goals >= 2 ? 2 : goals >= 1 ? 1 : 0;
 }
 
+// ─── Φάουλ δεξιότητας ────────────────────────────────────────────────────
+// ΙΔΙΟΙ κανόνες με lib/features/gamification/freekick/freekick_engine.dart.
+// Κάθε σουτ: στόχος (tx, ty), δύναμη p, φάλτσο c (−1, 0, 1).
+const FREEKICK = {
+  goalL: 117, goalR: 243, goalT: 157, goalB: 200, spotX: 179, keeperX: 200, goalCenter: 180,
+  wallL: 131, wallR: 189, wallAt: 0.62, bend: 50, sweet: 0.72, shots: 5,
+};
+
+function resolveFreekickShot(shot, tx, ty, p, c) {
+  const F = FREEKICK;
+  tx = clampN(tx, F.goalL - 6, F.goalR + 6);
+  ty = clampN(ty, F.goalT - 6, F.goalB - 3);
+  p = clampN(p, 0, 1);
+  c = Math.round(clampN(c, -1, 1));
+  if (Object.is(c, -0)) c = 0;
+  const hw = 0.1 - shot * 0.011;
+  const err = p - F.sweet;
+  const perfect = Math.abs(err) <= hw;
+  const extra = Math.max(0, Math.abs(err) - hw);
+  const side = tx - F.goalCenter < 0 ? -1 : 1;
+  const fx = tx + side * extra * 43;
+  const fy = ty - err * (perfect ? 9 : 60);
+  const v = 0.55 + 0.45 * p;
+  const t = (0.9 / v) * (c !== 0 ? 0.85 : 1);
+  const height = Math.max(0, Math.min(1, (fy - F.goalT) / (F.goalB - F.goalT)));
+  const xw = F.spotX + (fx - F.spotX) * F.wallAt - c * F.bend;
+  const behind = xw > F.wallL - 6 && xw < F.wallR + 6;
+  const wall = behind && (err < -hw || height >= 0.5);
+  const react = behind ? 0.32 : c !== 0 ? 0.24 : 0.18;
+  const tk = height < 0.3 ? 0.72 : height < 0.65 ? 0.88 : 1;
+  const travel = Math.max(0, t - react) * 80 * tk;
+  const reach = height < 0.3 ? 13 : height < 0.65 ? 15 : 16;
+  const kx = F.keeperX + Math.max(-travel, Math.min(travel, fx - F.keeperX));
+  const out = !wall && (fx < F.goalL + 2 || fx > F.goalR - 2 || fy < F.goalT + 2);
+  const post = !wall && !out && (fx < F.goalL + 4 || fx > F.goalR - 4 || fy < F.goalT + 4);
+  const saved = !wall && !out && !post && Math.abs(fx - kx) <= reach;
+  return { goal: !wall && !out && !post && !saved, wall, saved, out, post, perfect, fx, fy };
+}
+
 // Υπολογίζει το αποτέλεσμα μιας συμμετοχής. Καθαρή συνάρτηση για τα tests.
 //   game:      το έγγραφο του παιχνιδιού
 //   input:     ό,τι στέλνει η εφαρμογή (answers / moves, seconds / goals)
@@ -144,6 +183,19 @@ function scorePlay(game, input, questions) {
     return { points, details: { goals, perfect, practice: false }, prize: null };
   }
 
+  if (game.type === "freekick") {
+    const shots = Array.isArray(data.shots) ? data.shots.slice(0, FREEKICK.shots) : [];
+    if (shots.length !== FREEKICK.shots) throw new Error("Ο γύρος δεν ολοκληρώθηκε.");
+    let goals = 0;
+    let perfect = 0;
+    shots.forEach((sh, i) => {
+      const r = resolveFreekickShot(i, Number(sh && sh.tx), Number(sh && sh.ty), Number(sh && sh.p), Number(sh && sh.c));
+      if (r.goal) goals++;
+      if (r.perfect) perfect++;
+    });
+    return { points: Math.min(penaltyPoints(goals), maxPoints), details: { goals, perfect }, prize: null };
+  }
+
   throw new Error("Αυτό το παιχνίδι δεν είναι διαθέσιμο.");
 }
 
@@ -155,5 +207,6 @@ module.exports = {
   firstRealPrize,
   scorePlay,
   resolvePenaltyShot,
+  resolveFreekickShot,
   penaltyPoints,
 };

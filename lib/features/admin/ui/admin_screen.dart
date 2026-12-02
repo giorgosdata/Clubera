@@ -1706,6 +1706,7 @@ class _AdminGamesTab extends StatelessWidget {
                   children: const [
                     {'v': 'trivia', 'l': '🧠 Trivia'},
                     {'v': 'penalty', 'l': '⚽ Πέναλτι'},
+                    {'v': 'freekick', 'l': '🎯 Φάουλ'},
                     {'v': 'puzzle', 'l': '🧩 Puzzle'},
                   ].map((e) {
                     final selected = type == e['v'];
@@ -2213,6 +2214,7 @@ class _GameAdminRow extends StatelessWidget {
                   children: const [
                     {'v': 'trivia', 'l': '🧠 Trivia'},
                     {'v': 'penalty', 'l': '⚽ Πέναλτι'},
+                    {'v': 'freekick', 'l': '🎯 Φάουλ'},
                     {'v': 'puzzle', 'l': '🧩 Puzzle'},
                   ].map((e) {
                     final selected = type == e['v'];

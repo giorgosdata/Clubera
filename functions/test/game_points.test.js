@@ -85,6 +85,31 @@ describe("penalty", () => {
   });
 });
 
+describe("freekick", () => {
+  test("πάνω από το τείχος, αριστερή γωνία, τέλειος χρονισμός: γκολ", () => {
+    expect(gp.resolveFreekickShot(0, 124, 162, 0.72, 0).goal).toBe(true);
+  });
+  test("χαμηλά πίσω από το τείχος χωρίς φάλτσο: τείχος", () => {
+    expect(gp.resolveFreekickShot(0, 124, 195, 0.72, 0).wall).toBe(true);
+  });
+  test("αδύναμο σουτ πίσω από το τείχος: τείχος", () => {
+    expect(gp.resolveFreekickShot(0, 124, 162, 0.3, 0).wall).toBe(true);
+  });
+  test("χαμηλά αριστερά με φάλτσο αριστερά: γκολ", () => {
+    expect(gp.resolveFreekickShot(0, 126, 195, 0.72, -1).goal).toBe(true);
+  });
+  test("δεξιά, στον τερματοφύλακα: απόκρουση", () => {
+    expect(gp.resolveFreekickShot(0, 236, 165, 0.72, 0).saved).toBe(true);
+  });
+  test("γύρος: πόντοι από τα γκολ του server", () => {
+    const g = { tx: 124, ty: 162, p: 0.72, c: 0 }, w = { tx: 124, ty: 195, p: 0.72, c: 0 };
+    const r = gp.scorePlay({ type: "freekick", maxPoints: 100 }, { shots: [g, g, w, w, w] });
+    expect(r.details.goals).toBe(2);
+    expect(r.points).toBe(2);
+    expect(() => gp.scorePlay({ type: "freekick" }, { goals: 5 })).toThrow();
+  });
+});
+
 describe("διαθεσιμότητα", () => {
   const now = new Date("2026-12-01T12:00:00Z");
   test("παιχνίδια τύχης απορρίπτονται", () => {
