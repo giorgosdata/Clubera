@@ -2,6 +2,22 @@ rules_version = '2';
 
 service cloud.firestore {
   match /databases/{database}/documents {
+      match /eps_days/{id} {
+      allow read: if true;
+      allow write: if false;
+    }
+      match /eps_associations/{id} {
+      allow read: if true;
+      allow write: if false;
+    }
+    match /eps_competitions/{id} {
+      allow read: if true;
+      allow write: if false;
+    }
+    match /eps_teams/{id} {
+      allow read: if true;
+      allow write: if false;
+    }
 
     // Helpers
     function isSignedIn() {
@@ -41,6 +57,17 @@ service cloud.firestore {
     // collectionGroup('academies') — public read for academy listings
     match /{path=**}/academies/{academyId} {
       allow read: if true;
+    }
+    // collectionGroup('events') — public read for Scorers tab & stats queries
+    match /{path=**}/events/{eventId} {
+      allow read: if true;
+    }
+    // collectionGroup('reactions') — fan emoji reactions on events
+    match /{path=**}/reactions/{reactionId} {
+      allow read: if true;
+      // Each user owns exactly one reaction doc (doc id == uid)
+      allow create, update: if isSignedIn() && uid() == reactionId;
+      allow delete: if isSignedIn() && uid() == reactionId;
     }
 
     // ── USERS ────────────────────────────────────────────────────────────────
@@ -95,13 +122,11 @@ service cloud.firestore {
         allow read: if true;
         allow write: if isClubStaff(clubId) || isAdmin();
       }
-      // Roster duplicate keys (hash of name + birth date). Private: with a
-      // public player name the birth date could be recovered from the hash.
+            // Roster duplicate keys (hash of name + birth date). Private.
       match /roster_keys/{playerId} {
         allow read, write: if isClubStaff(clubId) || isAdmin();
       }
-      // One record per published roster upload: what it changed, so the
-      // Super Admin can undo it.
+      // Roster upload records, used to undo an upload.
       match /roster_uploads/{uploadId} {
         allow read, write: if isClubStaff(clubId) || isAdmin();
       }
@@ -180,12 +205,30 @@ service cloud.firestore {
 
       match /events/{eventId} {
         allow read: if true;
-        // Events can only be added by club staff while match is not finished
-        allow create: if isAdmin() || (isSignedIn() &&
-          get(/databases/$(database)/documents/matches/$(matchId)).data.status != 'finished' &&
-          (isClubStaff(get(/databases/$(database)/documents/matches/$(matchId)).data.homeClubId) ||
-           isClubStaff(get(/databases/$(database)/documents/matches/$(matchId)).data.awayClubId)));
-        allow update, delete: if isAdmin();
+        // Staff can add events at any point (live or correction on finished match)
+        allow create: if isAdmin() || (isSignedIn() && (
+          isClubStaff(get(/databases/$(database)/documents/matches/$(matchId)).data.homeClubId) ||
+          isClubStaff(get(/databases/$(database)/documents/matches/$(matchId)).data.awayClubId)));
+        // Staff can delete their own events (operator corrections)
+        allow update, delete: if isAdmin() || (isSignedIn() && (
+          isClubStaff(get(/databases/$(database)/documents/matches/$(matchId)).data.homeClubId) ||
+          isClubStaff(get(/databases/$(database)/documents/matches/$(matchId)).data.awayClubId)));
+
+        // Fan emoji reactions — doc id == uid, each user owns one reaction per event
+        match /reactions/{reactionId} {
+          allow read: if true;
+          allow create, update: if isSignedIn() && uid() == reactionId;
+          allow delete: if isSignedIn() && uid() == reactionId;
+        }
+      }
+      // Match score predictions — doc id == uid, submit before match starts
+      match /predictions/{predictionId} {
+        allow read: if isSignedIn();
+        allow create: if isSignedIn() && uid() == predictionId &&
+          get(/databases/$(database)/documents/matches/$(matchId)).data.status == 'upcoming';
+        allow update: if isSignedIn() && uid() == predictionId &&
+          get(/databases/$(database)/documents/matches/$(matchId)).data.status == 'upcoming';
+        allow delete: if isAdmin();
       }
       // MVP votes: one doc per user (doc id = userId), only own vote
       match /mvp_votes/{voterId} {
@@ -277,24 +320,6 @@ service cloud.firestore {
     match /competitions/{id} {
       allow read: if true;
       allow write: if isAdmin();
-    }
-
-    // ── ΕΠΣ DATA (written only by tools/eps-sync with the Admin SDK) ─────────
-    match /eps_associations/{id} {
-      allow read: if true;
-      allow write: if false;
-    }
-    match /eps_competitions/{id} {
-      allow read: if true;
-      allow write: if false;
-    }
-    match /eps_teams/{id} {
-      allow read: if true;
-      allow write: if false;
-    }
-    match /eps_days/{id} {
-      allow read: if true;
-      allow write: if false;
     }
 
     // ── NEWS ─────────────────────────────────────────────────────────────────
@@ -391,7 +416,6 @@ service cloud.firestore {
           request.resource.data.status == "redeemed");
       allow delete: if isAdmin();
     }
-
     // ── CLUB ADMIN INVITES ───────────────────────────────────────────────────
     // The Super Admin creates a single-use link (club_invites/{token}).
     // Whoever opens it, signed in, can accept it once before it expires and
@@ -428,5 +452,6 @@ service cloud.firestore {
         inviteOf(getAfter(/databases/$(database)/documents/users/$(uid())).data.inviteToken).usedBy == uid() &&
         inviteOf(getAfter(/databases/$(database)/documents/users/$(uid())).data.inviteToken).clubId == clubId;
     }
-  }
+  } 
 }
+
