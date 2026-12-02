@@ -54,6 +54,8 @@ jobs:
           diff -u "$RUNNER_TEMP/live.rules" firestore.rules > "$RUNNER_TEMP/rules.diff" || true
           if [ -s "$RUNNER_TEMP/rules.diff" ]; then cat "$RUNNER_TEMP/rules.diff"; else echo "Καμία διαφορά."; fi
           { echo '### Κανόνες Firestore: ισχύοντες → repo'; echo '```diff'; cat "$RUNNER_TEMP/rules.diff"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          # Οι ισχύοντες κανόνες σε base64 (gzip), για ακριβές αντίγραφο.
+          echo "LIVE_RULES_B64_BEGIN"; gzip -9c "$RUNNER_TEMP/live.rules" | base64 -w 120; echo "LIVE_RULES_B64_END"
           rm -f "$RUNNER_TEMP/sa.json"
 
       - name: Deploy
