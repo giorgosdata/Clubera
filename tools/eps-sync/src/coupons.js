@@ -139,6 +139,15 @@ async function resolveCouponPicks(admin, db, matches) {
             points: admin.firestore.FieldValue.increment(points),
             seasonScore: admin.firestore.FieldValue.increment(points),
           });
+          // Καταγραφή αιτίας (Προφίλ → Ιστορικό πόντων).
+          tx.set(db.collection('points_ledger').doc(), {
+            userId: pick.userId,
+            delta: points,
+            reason: 'coupon',
+            matchId: pick.matchId,
+            label: `${m.homeTeam} ${m.homeScore}-${m.awayScore} ${m.awayTeam}`,
+            createdAt: admin.firestore.FieldValue.serverTimestamp(),
+          });
         }
         awarded = points > 0 && !!pick.userId;
         didResolve = true;

@@ -301,6 +301,14 @@ async function resolvePredictionsForMatch(matchId, homeScore, awayScore, homeNam
             points: admin.firestore.FieldValue.increment(pts),
             seasonScore: admin.firestore.FieldValue.increment(pts),
           });
+          tx.set(db.collection("points_ledger").doc(), {
+            userId: d.userId,
+            delta: pts,
+            reason: "coupon",
+            matchId,
+            label: `${homeName || ""} ${homeScore}-${awayScore} ${awayName || ""}`.trim(),
+            createdAt: admin.firestore.FieldValue.serverTimestamp(),
+          });
         }
         awarded = pts > 0 && !!d.userId;
       });
@@ -352,6 +360,14 @@ async function resolvePredictionsForMatch(matchId, homeScore, awayScore, homeNam
           tx.update(db.collection("users").doc(d.userId), {
             points: admin.firestore.FieldValue.increment(pts),
             seasonScore: admin.firestore.FieldValue.increment(pts),
+          });
+          tx.set(db.collection("points_ledger").doc(), {
+            userId: d.userId,
+            delta: pts,
+            reason: "score_prediction",
+            matchId,
+            label: `${homeName || ""} ${homeScore}-${awayScore} ${awayName || ""}`.trim(),
+            createdAt: admin.firestore.FieldValue.serverTimestamp(),
           });
         }
         awarded = pts > 0 && !!d.userId;
@@ -615,6 +631,14 @@ exports.monthlyTopFansBonus = onSchedule(
             db.collection("users").doc(fan.userId).update({
               points: admin.firestore.FieldValue.increment(bonus),
               seasonScore: admin.firestore.FieldValue.increment(bonus),
+            }),
+            db.collection("points_ledger").add({
+              userId: fan.userId,
+              delta: bonus,
+              reason: "top_fan_bonus",
+              clubId,
+              label: `#${rank} fan · ${clubName}`,
+              createdAt: admin.firestore.FieldValue.serverTimestamp(),
             }),
             sendUser(
               fan.userId,
