@@ -3,7 +3,6 @@ import 'package:flutter/material.dart';
 import '../../../core/providers/locale_provider.dart';
 import 'package:provider/provider.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:cloud_functions/cloud_functions.dart';
 import 'package:intl/intl.dart';
 import '../../../core/providers/app_provider.dart';
 import '../../../core/services/points_service.dart';
@@ -52,12 +51,14 @@ class ProfileScreen extends StatelessWidget {
             SliverToBoxAdapter(child: _FanCardsSection(user: user)),
             SliverToBoxAdapter(child: BadgesSection(userId: user.uid)),
             if (FeatureFlags.chanceGamesEnabled) ...[
-              SliverToBoxAdapter(child: _WalletCard(user: user)),
+              SliverToBoxAdapter(child: _SupportCard(user: user)),
               SliverToBoxAdapter(child: _MyPrizesSection(userId: user.uid)),
             ],
             SliverToBoxAdapter(child: _FollowedClubsSection(user: user)),
             if (FeatureFlags.chanceGamesEnabled)
-              SliverToBoxAdapter(child: _GamesSection(user: user)),
+              SliverToBoxAdapter(
+                child: KeyedSubtree(key: _rewardsSectionKey, child: _GamesSection(user: user)),
+              ),
             SliverToBoxAdapter(child: _MenuSection(user: user)),
             if (FeatureFlags.chanceGamesEnabled) ...[
               SliverToBoxAdapter(child: _ActivitiesSection(userId: user.uid)),
@@ -207,14 +208,22 @@ class _FanCardsSection extends StatelessWidget {
   }
 }
 
-// ─── WALLET CARD ─────────────────────────────────────────────────────────────
+// ─── SUPPORT CARD (πόντοι, χωρίς χρήματα) ───────────────────────────────────
+// Αντικαθιστά το παλιό πορτοφόλι σε ευρώ. Ο φίλαθλος κερδίζει μόνο πόντους·
+// η συνδρομή «Μέλος της ομάδας» θα μπει αργότερα, μέσω Google Play / Apple.
 
-class _WalletCard extends StatelessWidget {
+final GlobalKey _rewardsSectionKey = GlobalKey();
+
+class _SupportCard extends StatelessWidget {
   final UserModel user;
-  const _WalletCard({required this.user});
+  const _SupportCard({required this.user});
+
+  String? get _clubId =>
+      user.followedClubs.isNotEmpty ? user.followedClubs.first : user.clubId;
 
   @override
   Widget build(BuildContext context) {
+    final clubId = _clubId;
     return Container(
       margin: const EdgeInsets.fromLTRB(16, 16, 16, 0),
       padding: const EdgeInsets.all(20),
@@ -238,90 +247,76 @@ class _WalletCard extends StatelessWidget {
         children: [
           Row(
             children: [
-              const Icon(
-                Icons.account_balance_wallet,
-                color: Colors.white70,
-                size: 16,
-              ),
+              const Icon(Icons.favorite, color: Colors.white70, size: 16),
               const SizedBox(width: 6),
-              Text(
-                AppLocalizations.of(context).wallet_balance,
-                style: TextStyle(color: Colors.white70, fontSize: 13),
-              ),
-              const Spacer(),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                decoration: BoxDecoration(
-                  color: Colors.white12,
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: const Text(
-                  'EUR',
-                  style: TextStyle(
-                    color: Colors.white60,
-                    fontSize: 11,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
+              Expanded(
+                child: clubId == null
+                    ? const Text('Η στήριξή σου',
+                        style: TextStyle(color: Colors.white70, fontSize: 13))
+                    : FutureBuilder<DocumentSnapshot>(
+                        future: FirebaseFirestore.instance.collection('clubs').doc(clubId).get(),
+                        builder: (ctx, snap) {
+                          final name = (snap.data?.data() as Map<String, dynamic>?)?['name'] as String?;
+                          return Text(
+                            name == null ? 'Η στήριξή σου' : 'Η στήριξή σου · $name',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(color: Colors.white70, fontSize: 13),
+                          );
+                        },
+                      ),
               ),
             ],
           ),
           const SizedBox(height: 8),
-          Text(
-            '€${user.balance.toStringAsFixed(2)}',
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 32,
-              fontWeight: FontWeight.w900,
-            ),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Text(
+                '${user.points}',
+                style: const TextStyle(color: Colors.white, fontSize: 32, fontWeight: FontWeight.w900),
+              ),
+              const SizedBox(width: 6),
+              const Padding(
+                padding: EdgeInsets.only(bottom: 6),
+                child: Text('πόντοι', style: TextStyle(color: Colors.white70, fontSize: 14)),
+              ),
+              const Spacer(),
+              _MonthPoints(userId: user.uid),
+            ],
+          ),
+          const SizedBox(height: 4),
+          const Text(
+            'Κάθε πόντος σου μετράει για την ομάδα σου.',
+            style: TextStyle(color: Colors.white70, fontSize: 13),
           ),
           const SizedBox(height: 16),
           Row(
             children: [
               Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: () => _showPointsHistory(context, user.uid),
+                  icon: const Icon(Icons.history, size: 16),
+                  label: const Text('Ιστορικό πόντων'),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: Colors.white,
+                    side: const BorderSide(color: Colors.white54),
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
                 child: ElevatedButton.icon(
-                  onPressed: () => _showDepositSheet(context, user),
-                  icon: const Icon(Icons.add, size: 16),
-                  label: Text(AppLocalizations.of(context).wallet_deposit),
+                  onPressed: () => _goToRewards(context),
+                  icon: const Icon(Icons.card_giftcard, size: 16),
+                  label: const Text('Εξαργύρωσε'),
                   style: ElevatedButton.styleFrom(
                     backgroundColor: AppTheme.supportGreen,
                     foregroundColor: Colors.white,
                     padding: const EdgeInsets.symmetric(vertical: 12),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: ElevatedButton.icon(
-                  onPressed: () => _showWithdrawSheet(context, user),
-                  icon: const Icon(Icons.remove, size: 16),
-                  label: Text(AppLocalizations.of(context).wallet_withdraw),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AppTheme.red,
-                    foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(vertical: 12),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: OutlinedButton.icon(
-                  onPressed: () => _showHistorySheet(context, user.uid),
-                  icon: const Icon(Icons.history, size: 16),
-                  label: Text(AppLocalizations.of(context).wallet_history),
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: Colors.white,
-                    side: const BorderSide(color: Colors.white38),
-                    padding: const EdgeInsets.symmetric(vertical: 12),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
-                    ),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                   ),
                 ),
               ),
@@ -332,569 +327,191 @@ class _WalletCard extends StatelessWidget {
     );
   }
 
-  void _showDepositSheet(BuildContext context, UserModel user) {
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: AppTheme.cardBg,
-      isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      builder: (ctx) => _DepositSheet(user: user),
-    );
+  void _goToRewards(BuildContext context) {
+    final target = _rewardsSectionKey.currentContext;
+    if (target != null && (target.size?.height ?? 0) > 0) {
+      Scrollable.ensureVisible(target, duration: const Duration(milliseconds: 400), curve: Curves.easeOut);
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Οι ομάδες που ακολουθείς δεν έχουν ακόμα ανταμοιβές.')),
+      );
+    }
   }
 
-  void _showWithdrawSheet(BuildContext context, UserModel user) {
+  void _showPointsHistory(BuildContext context, String userId) {
     showModalBottomSheet(
       context: context,
-      backgroundColor: AppTheme.cardBg,
       isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      builder: (ctx) => _WithdrawSheet(user: user),
-    );
-  }
-
-  void _showHistorySheet(BuildContext context, String userId) {
-    showModalBottomSheet(
-      context: context,
       backgroundColor: AppTheme.cardBg,
-      isScrollControlled: true,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
       builder: (ctx) => DraggableScrollableSheet(
-        initialChildSize: 0.7,
         expand: false,
-        builder: (_, ctrl) =>
-            _PaymentHistorySheet(userId: userId, controller: ctrl),
+        initialChildSize: 0.7,
+        maxChildSize: 0.95,
+        builder: (ctx, ctrl) => _PointsHistorySheet(userId: userId, controller: ctrl),
       ),
     );
   }
 }
 
-// ─── DEPOSIT SHEET ───────────────────────────────────────────────────────────
-
-class _DepositSheet extends StatefulWidget {
-  final UserModel user;
-  const _DepositSheet({required this.user});
-
-  @override
-  State<_DepositSheet> createState() => _DepositSheetState();
-}
-
-class _DepositSheetState extends State<_DepositSheet> {
-  final _ctrl = TextEditingController();
-  double? _selectedQuick;
-  bool _loading = false;
-
-  @override
-  void dispose() {
-    _ctrl.dispose();
-    super.dispose();
-  }
-
-  Future<void> _deposit(BuildContext context) async {
-    final raw = _ctrl.text.trim().replaceAll(',', '.');
-    final amount = double.tryParse(raw);
-    if (amount == null || amount <= 0) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(AppLocalizations.of(context).wallet_enter_valid_amount),
-          backgroundColor: AppTheme.red,
-        ),
-      );
-      return;
-    }
-    setState(() => _loading = true);
-    final messenger = ScaffoldMessenger.of(context);
-    final navigator = Navigator.of(context);
-    try {
-      await FirebaseFunctions.instance
-          .httpsCallable('walletTransaction')
-          .call({'type': 'deposit', 'amount': amount});
-      // AppProvider's live Firestore listener on users/{uid} already picks up
-      // the balance change the Cloud Function just wrote — no local math here,
-      // or we'd double-apply the delta on top of what the listener just set.
-      if (mounted) navigator.pop();
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text(AppLocalizations.of(context).wallet_added('€${amount.toStringAsFixed(2)}')),
-          backgroundColor: AppTheme.supportGreen,
-        ),
-      );
-    } on FirebaseFunctionsException catch (e) {
-      if (mounted) setState(() => _loading = false);
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text(AppLocalizations.of(context).wallet_add_failed('${e.message}')),
-          backgroundColor: AppTheme.red,
-        ),
-      );
-    } catch (e) {
-      if (mounted) setState(() => _loading = false);
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text(AppLocalizations.of(context).wallet_add_failed('$e')),
-          backgroundColor: AppTheme.red,
-        ),
-      );
-    }
-  }
-
-  void _pickQuick(double amount) {
-    setState(() {
-      _selectedQuick = amount;
-      _ctrl.text = amount.toStringAsFixed(0);
-    });
-  }
+/// Πόντοι του τρέχοντος μήνα, από την καταγραφή του server.
+class _MonthPoints extends StatelessWidget {
+  final String userId;
+  const _MonthPoints({required this.userId});
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: EdgeInsets.only(
-        left: 24,
-        right: 24,
-        top: 24,
-        bottom: MediaQuery.of(context).viewInsets.bottom + 24,
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            width: 40,
-            height: 4,
-            decoration: BoxDecoration(
-              color: AppTheme.divider,
-              borderRadius: BorderRadius.circular(2),
-            ),
+    return StreamBuilder<QuerySnapshot>(
+      stream: _ledgerStream(userId),
+      builder: (ctx, snap) {
+        final now = DateTime.now();
+        final start = DateTime(now.year, now.month);
+        var sum = 0;
+        for (final d in snap.data?.docs ?? const []) {
+          final m = d.data() as Map<String, dynamic>;
+          final at = (m['createdAt'] as Timestamp?)?.toDate();
+          final delta = (m['delta'] as num?)?.toInt() ?? 0;
+          if (at != null && !at.isBefore(start) && delta > 0) sum += delta;
+        }
+        return Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+          decoration: BoxDecoration(
+            color: Colors.white12,
+            borderRadius: BorderRadius.circular(10),
           ),
-          const SizedBox(height: 20),
-          const Icon(
-            Icons.account_balance_wallet,
-            color: AppTheme.primaryLight,
-            size: 40,
+          child: Text(
+            '+$sum αυτόν τον μήνα',
+            style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold),
           ),
-          const SizedBox(height: 12),
-          Text(
-            AppLocalizations.of(context).wallet_add_funds_title,
-            style: TextStyle(
-              color: Colors.white,
-              fontWeight: FontWeight.bold,
-              fontSize: 20,
-            ),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            AppLocalizations.of(context).wallet_quick_select,
-            style: TextStyle(color: AppTheme.textSecondary, fontSize: 13),
-          ),
-          const SizedBox(height: 20),
-          // Quick amounts
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-            children: [1.0, 2.0, 5.0, 10.0, 20.0].map((a) {
-              final sel = _selectedQuick == a;
-              return GestureDetector(
-                onTap: () => _pickQuick(a),
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 150),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 8,
-                  ),
-                  decoration: BoxDecoration(
-                    color: sel ? AppTheme.primaryLight : AppTheme.cardBg2,
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(
-                      color: sel ? AppTheme.primaryLight : AppTheme.divider,
-                    ),
-                  ),
-                  child: Text(
-                    '€${a.toStringAsFixed(0)}',
-                    style: TextStyle(
-                      color: sel ? Colors.white : AppTheme.textSecondary,
-                      fontWeight: FontWeight.w900,
-                      fontSize: 14,
-                    ),
-                  ),
-                ),
-              );
-            }).toList(),
-          ),
-          const SizedBox(height: 16),
-          // Custom amount field
-          TextField(
-            controller: _ctrl,
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 18,
-              fontWeight: FontWeight.bold,
-            ),
-            textAlign: TextAlign.center,
-            onChanged: (v) => setState(() => _selectedQuick = null),
-            decoration: InputDecoration(
-              hintText: '0.00',
-              hintStyle: const TextStyle(color: AppTheme.textSecondary),
-              prefixText: '€ ',
-              prefixStyle: const TextStyle(
-                color: AppTheme.textSecondary,
-                fontSize: 18,
-              ),
-              filled: true,
-              fillColor: AppTheme.cardBg2,
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(14),
-                borderSide: BorderSide.none,
-              ),
-              focusedBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(14),
-                borderSide: const BorderSide(
-                  color: AppTheme.primaryLight,
-                  width: 1.5,
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(height: 16),
-          SizedBox(
-            width: double.infinity,
-            child: ElevatedButton(
-              onPressed: _loading ? null : () => _deposit(context),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppTheme.supportGreen,
-                foregroundColor: Colors.white,
-                padding: const EdgeInsets.symmetric(vertical: 14),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(14),
-                ),
-              ),
-              child: _loading
-                  ? const CircularProgressIndicator(color: Colors.white)
-                  : Text(
-                      AppLocalizations.of(context).wallet_add_to_wallet,
-                      style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w900,
-                      ),
-                    ),
-            ),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            AppLocalizations.of(context).wallet_simulated_deposit,
-            style: TextStyle(color: AppTheme.textSecondary, fontSize: 11),
-          ),
-        ],
-      ),
+        );
+      },
     );
   }
 }
 
-// ─── WITHDRAW SHEET ──────────────────────────────────────────────────────────
+Stream<QuerySnapshot> _ledgerStream(String userId) => FirebaseFirestore.instance
+    .collection('points_ledger')
+    .where('userId', isEqualTo: userId)
+    .snapshots();
 
-class _WithdrawSheet extends StatefulWidget {
-  final UserModel user;
-  const _WithdrawSheet({required this.user});
-
-  @override
-  State<_WithdrawSheet> createState() => _WithdrawSheetState();
-}
-
-class _WithdrawSheetState extends State<_WithdrawSheet> {
-  final _ctrl = TextEditingController();
-  double? _selectedQuick;
-  bool _loading = false;
-
-  @override
-  void dispose() {
-    _ctrl.dispose();
-    super.dispose();
-  }
-
-  void _pickQuick(double amount) {
-    setState(() {
-      _selectedQuick = amount;
-      _ctrl.text = amount.toStringAsFixed(0);
-    });
-  }
-
-  Future<void> _withdraw(BuildContext context) async {
-    final raw = _ctrl.text.trim().replaceAll(',', '.');
-    final amount = double.tryParse(raw);
-    if (amount == null || amount <= 0) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(AppLocalizations.of(context).wallet_enter_valid_amount), backgroundColor: AppTheme.red),
-      );
-      return;
-    }
-    if (amount > widget.user.balance) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(AppLocalizations.of(context).wallet_insufficient), backgroundColor: AppTheme.red),
-      );
-      return;
-    }
-    setState(() => _loading = true);
-    final messenger = ScaffoldMessenger.of(context);
-    final navigator = Navigator.of(context);
-    try {
-      await FirebaseFunctions.instance
-          .httpsCallable('walletTransaction')
-          .call({'type': 'withdrawal', 'amount': amount});
-      // AppProvider's live Firestore listener on users/{uid} already picks up
-      // the balance change the Cloud Function just wrote — no local math here,
-      // or we'd double-apply the delta on top of what the listener just set.
-      if (mounted) navigator.pop();
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text(AppLocalizations.of(context).wallet_withdrawn('€${amount.toStringAsFixed(2)}')),
-          backgroundColor: AppTheme.supportGreen,
-        ),
-      );
-    } on FirebaseFunctionsException catch (e) {
-      if (mounted) setState(() => _loading = false);
-      messenger.showSnackBar(
-        SnackBar(content: Text(AppLocalizations.of(context).wallet_withdraw_failed('${e.message}')), backgroundColor: AppTheme.red),
-      );
-    } catch (e) {
-      if (mounted) setState(() => _loading = false);
-      messenger.showSnackBar(
-        SnackBar(content: Text(AppLocalizations.of(context).wallet_withdraw_failed('$e')), backgroundColor: AppTheme.red),
-      );
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: EdgeInsets.only(
-        left: 24, right: 24, top: 24,
-        bottom: MediaQuery.of(context).viewInsets.bottom + 24,
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            width: 40, height: 4,
-            decoration: BoxDecoration(color: AppTheme.divider, borderRadius: BorderRadius.circular(2)),
-          ),
-          const SizedBox(height: 20),
-          const Icon(Icons.arrow_circle_down_rounded, color: AppTheme.red, size: 40),
-          const SizedBox(height: 12),
-          Text(AppLocalizations.of(context).wallet_withdraw_title,
-              style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 20)),
-          const SizedBox(height: 4),
-          Text(
-            AppLocalizations.of(context).wallet_available('${widget.user.balance.toStringAsFixed(2)}'),
-            style: const TextStyle(color: AppTheme.textSecondary, fontSize: 13),
-          ),
-          const SizedBox(height: 20),
-          // Quick amounts
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-            children: [1.0, 2.0, 5.0, 10.0, 20.0].map((a) {
-              final sel = _selectedQuick == a;
-              final disabled = a > widget.user.balance;
-              return GestureDetector(
-                onTap: disabled ? null : () => _pickQuick(a),
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 150),
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                  decoration: BoxDecoration(
-                    color: disabled
-                        ? AppTheme.cardBg2.withOpacity(0.4)
-                        : sel ? AppTheme.red : AppTheme.cardBg2,
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(
-                      color: disabled
-                          ? AppTheme.divider.withOpacity(0.3)
-                          : sel ? AppTheme.red : AppTheme.divider,
-                    ),
-                  ),
-                  child: Text(
-                    '€${a.toStringAsFixed(0)}',
-                    style: TextStyle(
-                      color: disabled
-                          ? AppTheme.textSecondary.withOpacity(0.3)
-                          : sel ? Colors.white : AppTheme.textSecondary,
-                      fontWeight: FontWeight.w900,
-                      fontSize: 14,
-                    ),
-                  ),
-                ),
-              );
-            }).toList(),
-          ),
-          const SizedBox(height: 16),
-          TextField(
-            controller: _ctrl,
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold),
-            textAlign: TextAlign.center,
-            decoration: InputDecoration(
-              prefixText: '€ ',
-              prefixStyle: const TextStyle(color: AppTheme.textSecondary, fontSize: 18),
-              hintText: '0.00',
-              hintStyle: const TextStyle(color: AppTheme.textSecondary),
-              filled: true,
-              fillColor: AppTheme.cardBg2,
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(14),
-                borderSide: BorderSide.none,
-              ),
-            ),
-          ),
-          const SizedBox(height: 20),
-          SizedBox(
-            width: double.infinity,
-            child: ElevatedButton(
-              onPressed: _loading ? null : () => _withdraw(context),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppTheme.red,
-                foregroundColor: Colors.white,
-                padding: const EdgeInsets.symmetric(vertical: 16),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-              ),
-              child: _loading
-                  ? const SizedBox(
-                      width: 20, height: 20,
-                      child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
-                  : Text(AppLocalizations.of(context).wallet_withdraw, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-            ),
-          ),
-        ],
-      ),
-    );
+String _ledgerReasonText(Map<String, dynamic> m) {
+  final reason = (m['reason'] as String?) ?? '';
+  final label = (m['label'] as String?) ?? '';
+  switch (reason) {
+    case 'game_trivia':
+      return '❓ Κουίζ';
+    case 'game_penalty':
+      return '⚽ Πέναλτι';
+    case 'game_freekick':
+      return '🎯 Φάουλ';
+    case 'game_puzzle':
+      return '🧩 Παζλ';
+    case 'first_step_team':
+    case 'first_step_penalty':
+      return '👋 Πρώτα βήματα';
+    case 'daily_streak':
+      final s = (m['streak'] as num?)?.toInt();
+      return s == null ? '🔥 Μπόνους εισόδου' : '🔥 Μπόνους εισόδου (σερί $s)';
+    case 'reward_redeem':
+      final t = (m['rewardTitle'] as String?) ?? '';
+      return t.isEmpty ? '🎁 Εξαργύρωση' : '🎁 Εξαργύρωση: $t';
+    case 'coupon':
+      return label.isEmpty ? '📋 Κουπόνι' : '📋 Κουπόνι: $label';
+    case 'score_prediction':
+      return label.isEmpty ? '🔮 Πρόβλεψη σκορ' : '🔮 Πρόβλεψη: $label';
+    case 'top_fan_bonus':
+      return label.isEmpty ? '🏆 Top Fan μήνα' : '🏆 Top Fan: $label';
+    default:
+      return '⭐ Πόντοι';
   }
 }
 
-// ─── PAYMENT HISTORY SHEET ───────────────────────────────────────────────────
-
-class _PaymentHistorySheet extends StatelessWidget {
+class _PointsHistorySheet extends StatelessWidget {
   final String userId;
   final ScrollController controller;
-  const _PaymentHistorySheet({required this.userId, required this.controller});
+  const _PointsHistorySheet({required this.userId, required this.controller});
 
   @override
   Widget build(BuildContext context) {
     return Column(
       children: [
-        const SizedBox(height: 8),
+        const SizedBox(height: 10),
         Container(
           width: 40,
           height: 4,
-          decoration: BoxDecoration(
-            color: AppTheme.divider,
-            borderRadius: BorderRadius.circular(2),
+          decoration: BoxDecoration(color: Colors.white24, borderRadius: BorderRadius.circular(2)),
+        ),
+        const Padding(
+          padding: EdgeInsets.fromLTRB(20, 16, 20, 4),
+          child: Row(
+            children: [
+              Icon(Icons.history, color: AppTheme.primaryLight),
+              SizedBox(width: 8),
+              Text('Ιστορικό πόντων',
+                  style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold)),
+            ],
           ),
         ),
-        const SizedBox(height: 16),
-        Text(
-          AppLocalizations.of(context).wallet_payment_history,
-          style: TextStyle(
-            color: Colors.white,
-            fontSize: 18,
-            fontWeight: FontWeight.bold,
+        const Padding(
+          padding: EdgeInsets.fromLTRB(20, 0, 20, 8),
+          child: Text(
+            'Αναλυτικά από 2/12/2026. Οι παλαιότεροι πόντοι μετράνε στο σύνολο.',
+            style: TextStyle(color: AppTheme.textSecondary, fontSize: 12),
           ),
         ),
-        const SizedBox(height: 16),
         Expanded(
           child: StreamBuilder<QuerySnapshot>(
-            stream: FirebaseFirestore.instance
-                .collection('payments')
-                .where('userId', isEqualTo: userId)
-                .orderBy('createdAt', descending: true)
-                .limit(100)
-                .snapshots(),
+            stream: _ledgerStream(userId),
             builder: (ctx, snap) {
               if (snap.hasError) {
-                return Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Text(
-                      AppLocalizations.of(ctx).m_error('${snap.error}'),
-                      style: const TextStyle(color: AppTheme.textSecondary),
-                      textAlign: TextAlign.center,
-                    ),
-                  ),
+                return const Center(
+                  child: Text('Δεν φορτώθηκε το ιστορικό.', style: TextStyle(color: AppTheme.textSecondary)),
                 );
               }
-              if (snap.connectionState == ConnectionState.waiting) {
-                return const Center(child: CircularProgressIndicator());
-              }
-              final docs = snap.data?.docs ?? [];
-              if (docs.isEmpty) {
-                return Center(
-                  child: Text(
-                    AppLocalizations.of(ctx).wallet_no_payments,
-                    style: TextStyle(color: AppTheme.textSecondary),
+              if (!snap.hasData) return const Center(child: CircularProgressIndicator());
+              final rows = snap.data!.docs.map((d) => d.data() as Map<String, dynamic>).toList()
+                ..sort((a, b) {
+                  final ta = (a['createdAt'] as Timestamp?)?.millisecondsSinceEpoch ?? 0;
+                  final tb = (b['createdAt'] as Timestamp?)?.millisecondsSinceEpoch ?? 0;
+                  return tb.compareTo(ta);
+                });
+              if (rows.isEmpty) {
+                return const Center(
+                  child: Padding(
+                    padding: EdgeInsets.all(24),
+                    child: Text(
+                      'Δεν υπάρχουν ακόμα κινήσεις. Παίξε ένα παιχνίδι για τους πρώτους σου πόντους!',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: AppTheme.textSecondary),
+                    ),
                   ),
                 );
               }
               return ListView.separated(
                 controller: controller,
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                itemCount: docs.length,
-                separatorBuilder: (_, _) =>
-                    const Divider(color: AppTheme.divider),
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+                itemCount: rows.length,
+                separatorBuilder: (_, __) => const Divider(color: AppTheme.divider, height: 1),
                 itemBuilder: (ctx, i) {
-                  final d = docs[i].data() as Map<String, dynamic>;
-                  final type = d['type'] ?? 'deposit';
-                  final amount = (d['amount'] as num?)?.toDouble() ?? 0;
-                  final date = (d['createdAt'] as Timestamp?)?.toDate();
-                  final isDebit = type == 'donate' || type == 'support' || type == 'withdrawal';
-                  final icon = type == 'withdrawal'
-                      ? Icons.remove_circle
-                      : type == 'donate' || type == 'support'
-                      ? Icons.favorite
-                      : Icons.add_circle;
+                  final m = rows[i];
+                  final delta = (m['delta'] as num?)?.toInt() ?? 0;
+                  final at = (m['createdAt'] as Timestamp?)?.toDate();
                   return ListTile(
-                    leading: Container(
-                      width: 40,
-                      height: 40,
-                      decoration: BoxDecoration(
-                        color: isDebit
-                            ? AppTheme.liveRed.withOpacity(0.2)
-                            : AppTheme.supportGreen.withOpacity(0.2),
-                        shape: BoxShape.circle,
-                      ),
-                      child: Icon(
-                        icon,
-                        color: isDebit
-                            ? AppTheme.liveRed
-                            : AppTheme.supportGreen,
-                        size: 20,
-                      ),
-                    ),
-                    title: Text(
-                      type == 'deposit'
-                          ? AppLocalizations.of(ctx).wallet_deposit
-                          : type == 'withdrawal'
-                          ? AppLocalizations.of(ctx).wallet_withdrawal
-                          : type == 'donate'
-                          ? AppLocalizations.of(ctx).wallet_type_donation(d['clubName'] ?? '')
-                          : AppLocalizations.of(ctx).wallet_type_support(d['clubName'] ?? ''),
-                      style: const TextStyle(color: Colors.white, fontSize: 14),
-                    ),
-                    subtitle: date != null
-                        ? Text(
-                            DateFormat('d MMM yyyy, HH:mm').format(date),
-                            style: const TextStyle(
-                              color: AppTheme.textSecondary,
-                              fontSize: 12,
-                            ),
-                          )
-                        : null,
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+                    title: Text(_ledgerReasonText(m),
+                        style: const TextStyle(color: Colors.white, fontSize: 14)),
+                    subtitle: at == null
+                        ? null
+                        : Text(DateFormat('d/M/yyyy HH:mm').format(at),
+                            style: const TextStyle(color: AppTheme.textSecondary, fontSize: 12)),
                     trailing: Text(
-                      '${isDebit ? '-' : '+'}€${amount.toStringAsFixed(2)}',
+                      delta > 0 ? '+$delta' : '$delta',
                       style: TextStyle(
-                        color: isDebit
-                            ? AppTheme.liveRed
-                            : AppTheme.supportGreen,
-                        fontWeight: FontWeight.w900,
-                        fontSize: 15,
+                        color: delta >= 0 ? AppTheme.supportGreen : AppTheme.red,
+                        fontSize: 16,
+                        fontWeight: FontWeight.bold,
                       ),
                     ),
                   );
@@ -907,6 +524,7 @@ class _PaymentHistorySheet extends StatelessWidget {
     );
   }
 }
+
 
 // ─── MENU SECTION ─────────────────────────────────────────────────────────────
 

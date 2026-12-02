@@ -22,6 +22,10 @@ import 'announcements_tab.dart';
 import '../../matches/ui/match_detail_screen.dart';
 import '../../profile/widgets/fan_card.dart';
 
+
+/// Το παλιό κουμπί δωρεάς από το πορτοφόλι (προσομοίωση). Κλειστό.
+const bool kShowWalletDonate = false;
+
 class ClubProfileScreen extends StatefulWidget {
   final String clubId;
   const ClubProfileScreen({super.key, required this.clubId});
@@ -333,7 +337,9 @@ class _VoteDonatBar extends StatelessWidget {
           Expanded(
             child: _VoteButton(club: club, clubId: clubId, userId: user?.uid),
           ),
-          if (FeatureFlags.chanceGamesEnabled) ...[
+          // «Donate» με ψεύτικα ευρώ κρύφτηκε (2/12): το Clubera δίνει μόνο
+          // πόντους. Η στήριξη με χρήματα θα έρθει με τη συνδρομή «Μέλος».
+          if (kShowWalletDonate && FeatureFlags.chanceGamesEnabled) ...[
             const SizedBox(width: 10),
             Expanded(child: _DonateButton(club: club)),
           ],
