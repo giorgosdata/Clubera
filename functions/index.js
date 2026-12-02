@@ -1458,3 +1458,104 @@ exports.submitGamePlay = onCall(async (request) => {
       : null,
   };
 });
+
+// ─── POINTS ACTIONS (server-side) ───────────────────────────────────────────
+// Οι κανόνες Firestore δεν αφήνουν την εφαρμογή να αλλάζει πόντους, σερί ή
+// πρώτα βήματα. Αυτές οι τρεις συναρτήσεις είναι ο μόνος δρόμος, και κάθε
+// αλλαγή γράφεται και στο points_ledger. Λογική: functions/points_actions.js.
+const pointsActions = require("./points_actions");
+
+exports.claimFirstStep = onCall(async (request) => {
+  const uid = request.auth?.uid;
+  if (!uid) throw new HttpsError("unauthenticated", "Συνδέσου πρώτα.");
+  const key = String(request.data?.key || "");
+  const amount = pointsActions.FIRST_STEPS[key];
+  if (!amount) throw new HttpsError("invalid-argument", "Άγνωστο βήμα.");
+
+  const userRef = db.collection("users").doc(uid);
+  const ledgerRef = db.collection("points_ledger").doc();
+  const pointsWon = await db.runTransaction(async (tx) => {
+    const snap = await tx.get(userRef);
+    if (!snap.exists) throw new HttpsError("not-found", "Ο χρήστης δεν βρέθηκε.");
+    const user = snap.data();
+    if (user.firstSteps && user.firstSteps[key] === true) return 0;
+    tx.update(userRef, {
+      points: admin.firestore.FieldValue.increment(amount),
+      [`firstSteps.${key}`]: true,
+    });
+    tx.set(ledgerRef, {
+      userId: uid,
+      delta: amount,
+      reason: `first_step_${key}`,
+      clubId: user.clubId || null,
+      createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+    return amount;
+  });
+  return { pointsWon };
+});
+
+exports.dailyCheckIn = onCall(async (request) => {
+  const uid = request.auth?.uid;
+  if (!uid) throw new HttpsError("unauthenticated", "Συνδέσου πρώτα.");
+
+  const userRef = db.collection("users").doc(uid);
+  const ledgerRef = db.collection("points_ledger").doc();
+  const result = await db.runTransaction(async (tx) => {
+    const snap = await tx.get(userRef);
+    if (!snap.exists) throw new HttpsError("not-found", "Ο χρήστης δεν βρέθηκε.");
+    const user = snap.data();
+    const last = user.lastLoginAt && user.lastLoginAt.toDate ? user.lastLoginAt.toDate() : null;
+    const next = pointsActions.nextCheckIn(last, user.streak, new Date());
+    if (!next) return null;
+    const ts = admin.firestore.FieldValue.serverTimestamp();
+    tx.update(userRef, {
+      streak: next.newStreak,
+      points: admin.firestore.FieldValue.increment(next.bonusPoints),
+      lastLoginAt: ts,
+    });
+    tx.set(ledgerRef, {
+      userId: uid,
+      delta: next.bonusPoints,
+      reason: "daily_streak",
+      streak: next.newStreak,
+      clubId: user.clubId || null,
+      createdAt: ts,
+    });
+    return next;
+  });
+  return { result };
+});
+
+exports.redeemReward = onCall(async (request) => {
+  const uid = request.auth?.uid;
+  if (!uid) throw new HttpsError("unauthenticated", "Συνδέσου πρώτα.");
+  const rewardId = String(request.data?.rewardId || "");
+  if (!rewardId) throw new HttpsError("invalid-argument", "Λείπει η ανταμοιβή.");
+
+  const rewardRef = db.collection("rewards").doc(rewardId);
+  const userRef = db.collection("users").doc(uid);
+  const ledgerRef = db.collection("points_ledger").doc();
+  const cost = await db.runTransaction(async (tx) => {
+    const [rewardSnap, userSnap] = await Promise.all([tx.get(rewardRef), tx.get(userRef)]);
+    if (!userSnap.exists) throw new HttpsError("not-found", "Ο χρήστης δεν βρέθηκε.");
+    const reward = rewardSnap.exists ? rewardSnap.data() : null;
+    const user = userSnap.data();
+    const reason = pointsActions.redeemBlockReason(reward, user.points);
+    if (reason) throw new HttpsError("failed-precondition", reason);
+    const c = Number(reward.pointsCost);
+    tx.update(userRef, { points: admin.firestore.FieldValue.increment(-c) });
+    tx.set(ledgerRef, {
+      userId: uid,
+      delta: -c,
+      reason: "reward_redeem",
+      rewardId,
+      rewardTitle: reward.title || "",
+      rewardClubId: reward.clubId || null,
+      clubId: user.clubId || null,
+      createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+    return c;
+  });
+  return { pointsSpent: cost };
+});

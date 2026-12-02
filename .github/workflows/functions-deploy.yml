@@ -2,13 +2,16 @@
 # Τρέχει ΜΟΝΟ χειροκίνητα: GitHub → Actions → «Cloud Functions deploy» →
 # Run workflow. Από προεπιλογή ανεβάζει μόνο τη συνάρτηση πόντων
 # παιχνιδιών (submitGamePlay), ώστε να μην αγγίζονται οι υπόλοιπες.
+# Επίσης: «rules-diff» δείχνει τη διαφορά των κανόνων Firestore που ισχύουν
+# από το firestore.rules του repo (χωρίς να αλλάξει τίποτα), και
+# «firestore:rules» ανεβάζει τους κανόνες του repo.
 name: Cloud Functions deploy
 
 on:
   workflow_dispatch:
     inputs:
       only:
-        description: "Τι θα ανέβει (π.χ. functions:submitGamePlay)"
+        description: "Τι θα ανέβει (functions:<όνομα>, rules-diff ή firestore:rules)"
         required: true
         default: "functions:submitGamePlay"
 
@@ -36,14 +39,32 @@ jobs:
           npm ci
           npm test
 
+      - name: Rules diff (live → repo)
+        if: inputs.only == 'rules-diff' || inputs.only == 'firestore:rules'
+        env:
+          SA: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: |
+          printf '%s' "$SA" > "$RUNNER_TEMP/sa.json"
+          gcloud auth activate-service-account --key-file="$RUNNER_TEMP/sa.json" --quiet
+          TOKEN=$(gcloud auth print-access-token)
+          API=https://firebaserules.googleapis.com/v1
+          RS=$(curl -sf -H "Authorization: Bearer $TOKEN" "$API/projects/clubera-app/releases/cloud.firestore" | jq -r .rulesetName)
+          curl -sf -H "Authorization: Bearer $TOKEN" "$API/$RS" | jq -r '.source.files[0].content' > "$RUNNER_TEMP/live.rules"
+          echo "Ruleset που ισχύει: $RS"
+          diff -u "$RUNNER_TEMP/live.rules" firestore.rules > "$RUNNER_TEMP/rules.diff" || true
+          if [ -s "$RUNNER_TEMP/rules.diff" ]; then cat "$RUNNER_TEMP/rules.diff"; else echo "Καμία διαφορά."; fi
+          { echo '### Κανόνες Firestore: ισχύοντες → repo'; echo '```diff'; cat "$RUNNER_TEMP/rules.diff"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          rm -f "$RUNNER_TEMP/sa.json"
+
       - name: Deploy
+        if: inputs.only != 'rules-diff'
         env:
           SA: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
           ONLY: ${{ inputs.only }}
         run: |
           case "$ONLY" in
-            functions:*) ;;
-            *) echo "::error::Επιτρέπεται μόνο functions:<όνομα>"; exit 1 ;;
+            functions:*|firestore:rules) ;;
+            *) echo "::error::Επιτρέπεται μόνο functions:<όνομα>, rules-diff ή firestore:rules"; exit 1 ;;
           esac
           printf '%s' "$SA" > "$RUNNER_TEMP/sa.json"
           export GOOGLE_APPLICATION_CREDENTIALS="$RUNNER_TEMP/sa.json"

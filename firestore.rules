@@ -46,9 +46,16 @@ service cloud.firestore {
     // ── USERS ────────────────────────────────────────────────────────────────
     match /users/{userId} {
       allow read: if isSignedIn();
-      allow create: if isSignedIn() && uid() == userId;
+      // Νέος λογαριασμός: ξεκινά με 0 πόντους, 0 σερί, 0 υπόλοιπο, και ποτέ ως admin.
+      allow create: if isSignedIn() && uid() == userId &&
+        request.resource.data.get('points', 0) == 0 &&
+        request.resource.data.get('streak', 0) == 0 &&
+        request.resource.data.get('balance', 0) == 0 &&
+        request.resource.data.get('role', 'fan') == 'fan' &&
+        !request.resource.data.keys().hasAny(['firstSteps', 'lastLoginAt']);
       // Admin can update any field. Regular users can only update safe profile
-      // fields — role/points/balance/streak are managed by Cloud Functions only.
+      // fields — role/points/streak/firstSteps/lastLoginAt are managed by Cloud
+      // Functions only (submitGamePlay, claimFirstStep, dailyCheckIn, redeemReward).
       // clubId self-update allowed only when the user is the admin of that club
       // (covers the create-club flow; blocks arbitrary staff impersonation).
       allow update: if isAdmin() ||
@@ -56,10 +63,7 @@ service cloud.firestore {
           // Block privileged fields that only Cloud Functions may set
           !request.resource.data.diff(resource.data)
             .affectedKeys()
-            .hasAny(['role', 'streak']) &&
-          // points: allow games to grant points, but never decrease
-          (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['points']) ||
-            request.resource.data.points >= resource.data.points) &&
+            .hasAny(['role', 'streak', 'points', 'firstSteps', 'lastLoginAt']) &&
           // balance: allow deposit/withdraw but never go negative
           (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['balance']) ||
             request.resource.data.balance >= 0) &&
@@ -234,8 +238,16 @@ service cloud.firestore {
         resource.data.userId == uid() || isAdmin()
       );
       allow list: if isSignedIn();
-      allow create: if isSignedIn() && request.resource.data.userId == uid();
+      // Μόνο ο server (submitGamePlay) γράφει παιχνίδια.
+      allow create: if isAdmin();
       allow update, delete: if isAdmin();
+    }
+
+    // ── POINTS LEDGER (γράφει μόνο ο server) ─────────────────────────────────
+    match /points_ledger/{entryId} {
+      allow get: if isSignedIn() && (resource.data.userId == uid() || isAdmin());
+      allow list: if isSignedIn() && (isAdmin() || resource.data.userId == uid());
+      allow write: if false;
     }
 
     // ── REWARDS ──────────────────────────────────────────────────────────────
@@ -371,7 +383,8 @@ service cloud.firestore {
     match /user_prizes/{prizeId} {
       allow get: if isSignedIn() && (resource.data.userId == uid() || isAdmin());
       allow list: if isSignedIn();
-      allow create: if isSignedIn() && request.resource.data.userId == uid();
+      // Μόνο ο server (submitGamePlay) δίνει δώρα.
+      allow create: if isAdmin();
       allow update: if isAdmin() ||
         (isSignedIn() && resource.data.userId == uid() &&
           request.resource.data.diff(resource.data).affectedKeys().hasOnly(["status", "redeemedAt"]) &&

@@ -6,6 +6,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:cloud_functions/cloud_functions.dart';
 import 'package:intl/intl.dart';
 import '../../../core/providers/app_provider.dart';
+import '../../../core/services/points_service.dart';
 import '../../../core/providers/theme_provider.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/help_link.dart';
@@ -2308,11 +2309,8 @@ class _GameCard extends StatelessWidget {
                   setDlg(() => processing = true);
                   try {
                     final provider = context.read<AppProvider>();
-                    await FirebaseFirestore.instance
-                        .collection('users')
-                        .doc(user.uid)
-                        .update({'points': FieldValue.increment(-game.pointsCost)});
-                    provider.updateUser(user.copyWith(points: user.points - game.pointsCost));
+                    final spent = await PointsService.redeemReward(game.id);
+                    provider.updateUser(user.copyWith(points: user.points - spent));
                     if (!ctx.mounted) return;
                     Navigator.pop(ctx);
                     ScaffoldMessenger.of(ctx).showSnackBar(
@@ -2325,7 +2323,7 @@ class _GameCard extends StatelessWidget {
                     if (ctx.mounted) setDlg(() => processing = false);
                     if (!ctx.mounted) return;
                     ScaffoldMessenger.of(ctx).showSnackBar(
-                      SnackBar(content: Text(AppLocalizations.of(context).profile_failed('$e')), backgroundColor: AppTheme.red),
+                      SnackBar(content: Text(AppLocalizations.of(context).profile_failed(PointsService.errorText(e))), backgroundColor: AppTheme.red),
                     );
                   }
                 },

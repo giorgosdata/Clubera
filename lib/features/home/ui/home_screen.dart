@@ -8,6 +8,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:intl/intl.dart';
 import '../../../core/providers/app_provider.dart';
+import '../../../core/services/points_service.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/feature_flags.dart';
 import '../../../core/utils/image_utils.dart';
@@ -385,11 +386,8 @@ class _RewardHomeCard extends StatelessWidget {
                   setDlg(() => processing = true);
                   try {
                     final provider = context.read<AppProvider>();
-                    await FirebaseFirestore.instance
-                        .collection('users')
-                        .doc(user.uid)
-                        .update({'points': FieldValue.increment(-reward.pointsCost)});
-                    provider.updateUser(user.copyWith(points: user.points - reward.pointsCost));
+                    final spent = await PointsService.redeemReward(reward.id);
+                    provider.updateUser(user.copyWith(points: user.points - spent));
                     if (!ctx.mounted) return;
                     Navigator.pop(ctx);
                     ScaffoldMessenger.of(ctx).showSnackBar(
@@ -403,7 +401,7 @@ class _RewardHomeCard extends StatelessWidget {
                     if (!ctx.mounted) return;
                     ScaffoldMessenger.of(ctx).showSnackBar(
                       SnackBar(
-                        content: Text(l10n.home_redeem_failed('$e')),
+                        content: Text(l10n.home_redeem_failed(PointsService.errorText(e))),
                         backgroundColor: AppTheme.red,
                       ),
                     );
