@@ -20,9 +20,13 @@ function inviteCode() {
 }
 
 // Pure: decide what to create. existing = [{ id, name, assocId }]
+// Only clubs of the same association (or with none) count as the same club:
+// many Greek villages share a name (e.g. Α.Ο. Πύργου in Τρίκαλα and Κυκλάδες).
 function planSeed(seed, existing) {
   const byKey = new Map();
+  const assocId = seed.association.id;
   for (const c of existing) {
+    if (c.assocId && c.assocId !== assocId) continue;
     const k = teamKey(c.name);
     if (!k) continue;
     if (!byKey.has(k)) byKey.set(k, []);
