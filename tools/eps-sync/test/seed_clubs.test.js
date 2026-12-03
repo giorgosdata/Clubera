@@ -27,3 +27,14 @@ test('ο σύλλογος ξεκινά άδειος, με κωδικό πρόσ�
   assert.match(d.inviteCode, /^[A-Z0-9]{6}$/);
   assert.strictEqual(d.points, undefined);
 });
+
+test('ίδιο όνομα σε άλλη ΕΠΣ δεν μετράει ως διπλός (Α.Ο. Πύργου Κυκλάδων)', () => {
+  const { create, skip } = planSeed(seed, [{ id: 'k1', name: 'Α.Ο. ΠΥΡΓΟΥ', assocId: 'eps_kykladon' }]);
+  assert.strictEqual(create.length, 45);
+  assert.strictEqual(skip.length, 0);
+});
+
+test('ίδιο όνομα στην ίδια ΕΠΣ μετράει ως διπλός', () => {
+  const { create } = planSeed(seed, [{ id: 't1', name: 'Α.Ο. ΠΥΡΓΟΥ', assocId: 'eps_trikalon' }]);
+  assert.strictEqual(create.length, 44);
+});
