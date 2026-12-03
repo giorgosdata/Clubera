@@ -1,0 +1,48 @@
+# Δημιουργεί ένωση, πρωταθλήματα και συλλόγους (μόνο ονόματα) από αρχείο του
+# tools/eps-sync/seeds/. Μόνο χειροκίνητα. Από προεπιλογή ΔΟΚΙΜΗ: δείχνει τι θα
+# γινόταν χωρίς να γράψει τίποτα. Με dry_run=false γράφει στη βάση.
+name: Seed clubs
+
+on:
+  workflow_dispatch:
+    inputs:
+      file:
+        description: "Αρχείο στο tools/eps-sync/seeds/ (π.χ. eps_trikalon.json)"
+        required: true
+        default: eps_trikalon.json
+      dry_run:
+        description: "Δοκιμή χωρίς εγγραφή (true/false)"
+        required: true
+        default: "true"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: seed-clubs
+  cancel-in-progress: false
+
+jobs:
+  seed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: tools/eps-sync
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - run: npm ci --no-audit --no-fund
+      - run: npm test
+      - name: Seed
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          SEED_DRY_RUN: ${{ inputs.dry_run == 'false' && '0' || '1' }}
+          FILE: ${{ inputs.file }}
+        run: |
+          case "$FILE" in
+            */*|*..*|'') echo "::error::Μόνο όνομα αρχείου από το seeds/"; exit 1 ;;
+          esac
+          node src/seed_clubs.js "seeds/$FILE"
