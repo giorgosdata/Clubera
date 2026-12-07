@@ -128,14 +128,21 @@ async function resolveCouponPicks(admin, db, matches) {
         didResolve = false;
         const fresh = await tx.get(doc.ref);
         if (fresh.get('resolved') === true) return;
+        // Reads must come before writes in a transaction.
+        const userRef = pick.userId ? db.collection('users').doc(pick.userId) : null;
+        const userSnap = userRef && points > 0 ? await tx.get(userRef) : null;
+        const canAward = !!(userSnap && userSnap.exists);
+        if (points > 0 && !canAward) {
+          console.warn(`coupon pick ${doc.id}: user ${pick.userId} not found, points not awarded`);
+        }
         tx.update(doc.ref, {
           resolved: true,
           pointsEarned: points,
           ...(late ? { late: true } : {}),
           resolvedAt: admin.firestore.FieldValue.serverTimestamp(),
         });
-        if (points > 0 && pick.userId) {
-          tx.update(db.collection('users').doc(pick.userId), {
+        if (canAward) {
+          tx.update(userRef, {
             points: admin.firestore.FieldValue.increment(points),
             seasonScore: admin.firestore.FieldValue.increment(points),
           });
@@ -149,7 +156,7 @@ async function resolveCouponPicks(admin, db, matches) {
             createdAt: admin.firestore.FieldValue.serverTimestamp(),
           });
         }
-        awarded = points > 0 && !!pick.userId;
+        awarded = canAward;
         didResolve = true;
       });
       if (didResolve) resolved++;
